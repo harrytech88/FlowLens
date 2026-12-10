@@ -15,11 +15,13 @@ import {
 } from 'lucide-react';
 import {
   BpmnNode,
+  BpmnSequenceFlow,
   BpmnWaypoint,
   ParsedBpmnDiagram,
 } from '../types/bpmn';
 import { NodeRunStatus, RunOverlay } from '../hooks/useFlowableRun';
 import { previewMove } from '../utils/diagramMove';
+import { PALETTE_MIME } from './NodePalette';
 import {
   insertWaypoint,
   moveWaypoint,
@@ -57,6 +59,24 @@ interface BpmnCanvasProps {
   onOpenCallActivity?: (calledElement: string) => void;
   /** Double-click a DMN task to open the decision table it references. */
   onOpenDmnTask?: (decisionKey: string) => void;
+  /** Node palette drop: catalog id + diagram position + containing sub-process. */
+  onDropPaletteNode?: (
+    catalogId: string,
+    position: { x: number; y: number },
+    parentId: string | null
+  ) => void;
+  /** Resize a node (task/sub-process/annotation) in edit mode. */
+  onResizeNode?: (id: string, width: number, height: number) => void;
+  /** Reconnect a sequence-flow endpoint to another node. */
+  onReconnectFlow?: (flowId: string, endpoint: 'source' | 'target', nodeId: string) => void;
+}
+
+interface FlowEndpointDrag {
+  flowId: string;
+  endpoint: 'source' | 'target';
+  point: BpmnWaypoint;
+  anchor: BpmnWaypoint;
+  candidateId: string | null;
 }
 
 interface FlowDragState {
@@ -253,15 +273,47 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
   onResetFlowRoute,
   onOpenCallActivity,
   onOpenDmnTask,
+  onDropPaletteNode,
+  onResizeNode,
+  onReconnectFlow,
 }) => {
   // ---- node dragging (edit mode) ----
   const [nodeDrag, setNodeDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
   const nodeDragRef = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null);
+  const [nodeResize, setNodeResize] = useState<{ id: string; width: number; height: number } | null>(null);
+  const nodeResizeRef = useRef<{
+    id: string;
+    sx: number;
+    sy: number;
+    width: number;
+    height: number;
+    minWidth: number;
+    minHeight: number;
+  } | null>(null);
+  const [flowEndpointDrag, setFlowEndpointDrag] = useState<FlowEndpointDrag | null>(null);
+  const flowEndpointRef = useRef<{
+    flowId: string;
+    endpoint: 'source' | 'target';
+    anchor: BpmnWaypoint;
+    otherNodeId: string;
+    candidateId: string | null;
+    moved: boolean;
+  } | null>(null);
   // ---- connection re-routing (edit mode) ----
   const [flowDrag, setFlowDrag] = useState<{ flowId: string; waypoints: BpmnWaypoint[] } | null>(null);
   const flowDragRef = useRef<FlowDragState | null>(null);
   const diagram = useMemo(() => {
     let d = nodeDrag ? previewMove(diagramProp, nodeDrag.id, nodeDrag.dx, nodeDrag.dy) : diagramProp;
+    if (nodeResize) {
+      d = {
+        ...d,
+        nodes: d.nodes.map((n) =>
+          n.id === nodeResize.id
+            ? { ...n, bounds: { ...n.bounds, width: nodeResize.width, height: nodeResize.height } }
+            : n
+        ),
+      };
+    }
     if (flowDrag) {
       d = {
         ...d,
@@ -271,7 +323,7 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
       };
     }
     return d;
-  }, [diagramProp, nodeDrag, flowDrag]);
+  }, [diagramProp, nodeDrag, flowDrag, nodeResize]);
   const additiveRef = useRef(false);
   const isSel = (id: string) => selectedElementId === id || (selectedIds?.has(id) ?? false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -417,6 +469,76 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
     }
   };
 
+  const startNodeResize = (e: React.MouseEvent, node: BpmnNode) => {
+    if (!isEditMode || !onResizeNode || e.button !== 0) return;
+    e.stopPropagation();
+    nodeDragRef.current = null;
+    const min =
+      node.category === 'event'
+        ? { w: 36, h: 36 }
+        : node.category === 'gateway'
+        ? { w: 50, h: 50 }
+        : node.category === 'subprocess' || node.category === 'container'
+        ? { w: 160, h: 100 }
+        : node.category === 'annotation'
+        ? { w: 80, h: 40 }
+        : { w: 80, h: 50 };
+    nodeResizeRef.current = {
+      id: node.id,
+      sx: e.clientX,
+      sy: e.clientY,
+      width: node.bounds.width,
+      height: node.bounds.height,
+      minWidth: min.w,
+      minHeight: min.h,
+    };
+    setNodeResize({ id: node.id, width: node.bounds.width, height: node.bounds.height });
+  };
+
+  const nodeAtPoint = (point: BpmnWaypoint, excludeId: string): BpmnNode | null => {
+    const candidates = diagram.nodes
+      .filter(
+        (n) =>
+          n.id !== excludeId &&
+          n.type !== 'textAnnotation' &&
+          point.x >= n.bounds.x &&
+          point.x <= n.bounds.x + n.bounds.width &&
+          point.y >= n.bounds.y &&
+          point.y <= n.bounds.y + n.bounds.height
+      )
+      .sort((a, b) => a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height);
+    return candidates[0] ?? null;
+  };
+
+  const startFlowEndpointDrag = (
+    e: React.MouseEvent,
+    flow: BpmnSequenceFlow,
+    endpoint: 'source' | 'target'
+  ) => {
+    if (!isEditMode || !onReconnectFlow || e.button !== 0 || flow.waypoints.length < 2) return;
+    e.stopPropagation();
+    const point = pointerToDiagram(e.clientX, e.clientY);
+    const anchor =
+      endpoint === 'source'
+        ? flow.waypoints[flow.waypoints.length - 1]
+        : flow.waypoints[0];
+    flowEndpointRef.current = {
+      flowId: flow.id,
+      endpoint,
+      anchor,
+      otherNodeId: endpoint === 'source' ? flow.targetRef : flow.sourceRef,
+      candidateId: null,
+      moved: false,
+    };
+    setFlowEndpointDrag({
+      flowId: flow.id,
+      endpoint,
+      point,
+      anchor,
+      candidateId: null,
+    });
+  };
+
   const pointerToDiagram = (clientX: number, clientY: number): BpmnWaypoint => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
@@ -424,6 +546,25 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
       x: (clientX - rect.left - transform.x) / transform.scale,
       y: (clientY - rect.top - transform.y) / transform.scale,
     };
+  };
+
+  const handlePaletteDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const catalogId = e.dataTransfer.getData(PALETTE_MIME);
+    if (!catalogId || !onDropPaletteNode) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const position = pointerToDiagram(e.clientX, e.clientY);
+    const containers = diagram.nodes
+      .filter(
+        (n) =>
+          (n.category === 'subprocess' || n.category === 'container') &&
+          position.x >= n.bounds.x &&
+          position.x <= n.bounds.x + n.bounds.width &&
+          position.y >= n.bounds.y &&
+          position.y <= n.bounds.y + n.bounds.height
+      )
+      .sort((a, b) => a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height);
+    onDropPaletteNode(catalogId, position, containers[0]?.id ?? null);
   };
 
   const beginFlowDrag = (
@@ -502,6 +643,34 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const nr = nodeResizeRef.current;
+    if (nr) {
+      const rawWidth = (e.clientX - nr.sx) / transform.scale;
+      const rawHeight = (e.clientY - nr.sy) / transform.scale;
+      const width = Math.max(nr.minWidth, Math.round((nr.width + rawWidth) / 10) * 10);
+      const height = Math.max(nr.minHeight, Math.round((nr.height + rawHeight) / 10) * 10);
+      setNodeResize({ id: nr.id, width, height });
+      didMoveRef.current = true;
+      return;
+    }
+
+    const ep = flowEndpointRef.current;
+    if (ep) {
+      const point = pointerToDiagram(e.clientX, e.clientY);
+      const candidate = nodeAtPoint(point, ep.otherNodeId);
+      ep.candidateId = candidate?.id ?? null;
+      ep.moved = true;
+      didMoveRef.current = true;
+      setFlowEndpointDrag({
+        flowId: ep.flowId,
+        endpoint: ep.endpoint,
+        point,
+        anchor: ep.anchor,
+        candidateId: ep.candidateId,
+      });
+      return;
+    }
+
     const nd = nodeDragRef.current;
     if (nd) {
       const rawX = (e.clientX - nd.sx) / transform.scale;
@@ -552,6 +721,24 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
   };
 
   const handleMouseUp = () => {
+    const ep = flowEndpointRef.current;
+    if (ep) {
+      flowEndpointRef.current = null;
+      if (ep.candidateId) onReconnectFlow?.(ep.flowId, ep.endpoint, ep.candidateId);
+      setFlowEndpointDrag(null);
+      return;
+    }
+
+    const nr = nodeResizeRef.current;
+    if (nr) {
+      nodeResizeRef.current = null;
+      if (nodeResize && (nodeResize.width !== nr.width || nodeResize.height !== nr.height)) {
+        onResizeNode?.(nr.id, nodeResize.width, nodeResize.height);
+      }
+      setNodeResize(null);
+      return;
+    }
+
     const nd = nodeDragRef.current;
     if (nd) {
       nodeDragRef.current = null;
@@ -712,6 +899,13 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(PALETTE_MIME)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={handlePaletteDrop}
       onClick={handleCanvasBackgroundClick}
       data-canvas-bg="true"
       className={`relative w-full h-full overflow-hidden select-none bg-[#F8FAFC] ${
@@ -1049,6 +1243,26 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
                       );
                     })}
 
+                    {/* Endpoint handles: drag to reconnect source/target */}
+                    {([
+                      { index: 0, endpoint: 'source' as const, fill: '#0D9488' },
+                      { index: points.length - 1, endpoint: 'target' as const, fill: '#7C3AED' },
+                    ]).map(({ index, endpoint, fill }) => {
+                      const p = points[index];
+                      return (
+                        <g
+                          key={`endpoint-${endpoint}`}
+                          transform={`translate(${p.x}, ${p.y})`}
+                          style={{ cursor: 'crosshair' }}
+                          onMouseDown={(e) => startFlowEndpointDrag(e, flow, endpoint)}
+                        >
+                          <circle r={7 * ui} fill="#FFFFFF" fillOpacity={0.95} stroke={fill} strokeWidth={2 * ui} />
+                          <circle r={2.5 * ui} fill={fill} />
+                          <title>Drag to reconnect {endpoint}</title>
+                        </g>
+                      );
+                    })}
+
                     {/* Existing bend points: drag to reshape, double-click to remove */}
                     {points.map((p, index) => {
                       if (index === 0 || index === points.length - 1) return null;
@@ -1108,6 +1322,67 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
               </g>
             );
           })}
+
+          {/* Endpoint reconnect preview */}
+          {flowEndpointDrag && (
+            <g style={{ pointerEvents: 'none' }}>
+              <line
+                x1={flowEndpointDrag.anchor.x}
+                y1={flowEndpointDrag.anchor.y}
+                x2={flowEndpointDrag.point.x}
+                y2={flowEndpointDrag.point.y}
+                stroke="#D97706"
+                strokeWidth={1.5 / transform.scale}
+                strokeDasharray={`${4 / transform.scale} ${3 / transform.scale}`}
+              />
+              {(() => {
+                const n = diagram.nodes.find((x) => x.id === flowEndpointDrag.candidateId);
+                if (!n) return null;
+                return (
+                  <rect
+                    x={n.bounds.x - 3}
+                    y={n.bounds.y - 3}
+                    width={n.bounds.width + 6}
+                    height={n.bounds.height + 6}
+                    rx={10}
+                    fill="none"
+                    stroke="#16A34A"
+                    strokeWidth={2.5 / transform.scale}
+                  />
+                );
+              })()}
+            </g>
+          )}
+
+          {/* LAYER 4.5: Resize handle for the selected editable node */}
+          {isEditMode &&
+            onResizeNode &&
+            (() => {
+              const n = diagram.nodes.find((node) => node.id === selectedElementId);
+              if (
+                !n ||
+                !['task', 'subprocess', 'container', 'annotation'].includes(n.category)
+              ) {
+                return null;
+              }
+              const size = 10 / transform.scale;
+              return (
+                <rect
+                  x={n.bounds.x + n.bounds.width - size / 2}
+                  y={n.bounds.y + n.bounds.height - size / 2}
+                  width={size}
+                  height={size}
+                  rx={1.5 / transform.scale}
+                  fill="#FFFFFF"
+                  stroke="#2563EB"
+                  strokeWidth={1.5 / transform.scale}
+                  style={{ cursor: 'nwse-resize' }}
+                  onMouseDown={(e) => startNodeResize(e, n)}
+                >
+                  <title>Drag to resize</title>
+                </rect>
+              );
+            })()}
 
           {/* LAYER 5: Live Flowable execution overlay */}
           {runOverlay &&

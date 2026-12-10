@@ -181,19 +181,26 @@ DMN task (or a CMMN decision task).
   can be restored to the editor or redeployed, which creates a new Flowable version
   from the old XML (Flowable does not provide an in-place version rollback).
 
-## Connection routing
+## Canvas editing
 
-In BPMN edit mode, sequence-flow routes can be rearranged without changing the
-process semantics:
+In BPMN edit mode:
 
-- drag a segment to separate parallel/overlapping lines
-- drag a bend point to reshape the route
-- drag the midpoint `+` to add a bend
-- double-click a bend to remove it
-- double-click the line or use **Auto-route** to reset
+- open the **Node palette** and drag any Flowable element onto the canvas; if a
+  node is selected and the drop is in the same container, the new node is connected
+  from it
+- drag nodes to move them; nodes and sub-processes can be resized from the
+  bottom-right handle
+- select a connection to show source/target endpoint handles; drag an endpoint
+  onto another node to reconnect the sequence flow
+- sequence-flow routes can be rearranged without changing process semantics:
+  - drag a segment to separate parallel/overlapping lines
+  - drag a bend point to reshape the route
+  - drag the midpoint `+` to add a bend
+  - double-click a bend to remove it
+  - double-click the line or use **Auto-route** to reset
 
 Waypoints are written to `BPMNEdge` and survive reloads, deployment and SVG
-export. Moving a connected node re-routes its edges.
+export. Moving/resizing a connected node re-routes its edges.
 
 ## Cross-file validation
 

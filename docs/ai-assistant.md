@@ -102,6 +102,8 @@ selected.
   variables). Element ids are clickable.
 - **Quick actions**: Explain, Find issues, Improve, Diagnose run, Test data,
   Document.
+- **Test data → Run**: when the assistant returns start variables, use **Run** next
+  to the generated JSON to start the registered process with those variables.
 - **Change the flow**: propose node updates, connection conditions, deletions and
   new nodes. Nothing is applied until **Apply**; **Undo** restores the previous XML.
 - **Languages**: answers in English or Vietnamese; node names follow the language,

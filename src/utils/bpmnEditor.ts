@@ -683,6 +683,8 @@ export interface AddNodeOptions {
   hostId?: string | null;
   /** Active <process> id when one XML file contains several process definitions. */
   processId?: string | null;
+  /** Explicit diagram position (used by drag-and-drop from the palette). */
+  position?: { x: number; y: number } | null;
   /** Extra property overrides applied after the catalog defaults (e.g. from an AI assistant). */
   changes?: NodeChanges;
 }
@@ -772,6 +774,10 @@ export function addNodeToXml(
     pos = findFreeSpot(taken, { x: right + 70, y: midY - size.height / 2 }, size);
   }
 
+  if (opts.position) {
+    pos = { x: Math.round(opts.position.x), y: Math.round(opts.position.y) };
+  }
+
   const extra: Record<string, string> = {};
   if (['exclusiveGateway', 'inclusiveGateway', 'eventBasedGateway'].includes(entry.element)) extra.isMarkerVisible = 'true';
   if (['subProcess', 'adHocSubProcess', 'transaction'].includes(entry.element)) extra.isExpanded = 'true';
@@ -819,6 +825,30 @@ export function addSequenceFlow(
   if (!findById(doc, sourceId) || !findById(doc, targetId)) return { error: 'Source or target not found' };
   const id = connectInDoc(doc, sourceId, targetId, readShapeBounds(doc));
   return { xml: serialize(doc), id };
+}
+
+/** Reconnect one end of a sequence flow to another node and rebuild its DI route. */
+export function reconnectSequenceFlow(
+  xml: string,
+  flowId: string,
+  endpoint: 'source' | 'target',
+  nodeId: string
+): string {
+  const doc = parseDoc(xml);
+  if (!doc) return xml;
+  const flow = findById(doc, flowId);
+  const node = findById(doc, nodeId);
+  if (!flow || !node) return xml;
+  const attr = endpoint === 'source' ? 'sourceRef' : 'targetRef';
+  if (flow.getAttribute(attr) === nodeId) return xml;
+  flow.setAttribute(attr, nodeId);
+  const shapes = readShapeBounds(doc);
+  const source = shapes.get(flow.getAttribute('sourceRef') || '');
+  const target = shapes.get(flow.getAttribute('targetRef') || '');
+  if (source && target) {
+    writeEdgeWaypoints(doc, flowId, computeOrthogonalWaypoints(source, target));
+  }
+  return serialize(doc);
 }
 
 export function deleteElementFromXml(xml: string, elementId: string): string {

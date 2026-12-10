@@ -10,7 +10,9 @@ import {
   addNodeToXml,
   createBlankProcessXml,
   findPlaceholderFlow,
+  reconnectSequenceFlow,
   setFlowWaypointsInXml,
+  setNodeBoundsInXml,
   updateProcessMeta,
 } from './bpmnEditor';
 import { parseBpmnXml } from './bpmnParser';
@@ -131,5 +133,38 @@ describe('BPMN parser/editor', () => {
     const xml = updateProcessMeta(multiProcessXml, { id: 'procBRenamed' }, 'procB');
     expect(xml).toContain('id="procBRenamed"');
     expect(xml).toContain('bpmnElement="procBRenamed"');
+  });
+
+  it('places a palette node at an explicit diagram position', () => {
+    const entry = getCatalogEntry('userTask')!;
+    const result = addNodeToXml(createBlankProcessXml('demo', 'Demo'), entry, {
+      name: 'Palette task',
+      position: { x: 333, y: 222 },
+    });
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    const node = parseBpmnXml(result.xml).nodes.find((n) => n.id === result.id);
+    expect(node?.bounds).toMatchObject({ x: 333, y: 222 });
+  });
+
+  it('resizes a node and reconnects a sequence-flow endpoint', () => {
+    let xml = createBlankProcessXml('demo', 'Demo');
+    const entry = getCatalogEntry('userTask')!;
+    const added = addNodeToXml(xml, entry, { name: 'Task', connectFromId: 'start' });
+    expect('error' in added).toBe(false);
+    if ('error' in added) return;
+    xml = added.xml;
+    const node = parseBpmnXml(xml).nodes.find((n) => n.id === added.id)!;
+    xml = setNodeBoundsInXml(xml, added.id, { ...node.bounds, width: 160, height: 90 }, node.bounds);
+    expect(parseBpmnXml(xml).nodes.find((n) => n.id === added.id)?.bounds).toMatchObject({
+      width: 160,
+      height: 90,
+    });
+
+    const flow = parseBpmnXml(xml).sequenceFlows.find((f) => f.targetRef === added.id)!;
+    xml = reconnectSequenceFlow(xml, flow.id, 'target', 'end');
+    const reconnected = parseBpmnXml(xml).sequenceFlows.find((f) => f.id === flow.id)!;
+    expect(reconnected.targetRef).toBe('end');
+    expect(reconnected.waypoints.length).toBeGreaterThanOrEqual(2);
   });
 });

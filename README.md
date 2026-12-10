@@ -13,9 +13,11 @@ MCP.
 
 - **Multi-file project**: BPMN and DMN files in one workspace with tabs, create/rename/delete.
 - **Undo/Redo + command palette**: project-level history with typing coalescing, `Ctrl/⌘ Z`, `Ctrl/⌘ Shift Z`, and `Ctrl/⌘ K` to jump to any file, process, decision, node or connection.
-- **BPMN editor**: pan/zoom canvas, node dragging, property inspector, Flowable attributes,
-  scripts, listeners, fields, forms, event definitions, multi-instance and call-activity mappings.
-- **Connection routing**: drag line segments or bend points, add/remove bends, auto-route.
+- **BPMN editor**: pan/zoom canvas, drag-and-drop node palette, node move/resize,
+  property inspector, Flowable attributes, scripts, listeners, fields, forms, event
+  definitions, multi-instance and call-activity mappings.
+- **Connection routing**: drag line segments or bend points, add/remove bends, reconnect
+  source/target endpoints, auto-route.
 - **Cross-file subflows**: Call Activity references a process key in another BPMN file.
 - **Project dependency graph**: BPMN processes, DMN decisions, Call Activity/DMN links, missing keys and cycles.
 - **DMN decision tables**: hit policy, input/output columns, rules, decision key linking, local FEEL test runner.
@@ -26,7 +28,7 @@ MCP.
 - **Bundle import/export**: download/import the whole project as a `.zip`.
 - **Deployment history**: local snapshots of successful deployments; restore or redeploy as a new Flowable version.
 - **Runtime inspection**: trace, tasks, variables, jobs, messages, child process instances.
-- **AI assistant**: explain, review, diagnose and modify flows in English/Vietnamese.
+- **AI assistant**: explain, review, diagnose and modify flows in English/Vietnamese, with one-click run from generated test variables.
 - **MCP**: 34 tools for Claude Code, Codex, Cursor, Claude Desktop and other agents.
 - **XML source drawer**: two-way raw XML editing for BPMN and DMN.
 

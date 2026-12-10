@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Loader2, Send, Sparkles, Trash2, Undo2, X } from 'lucide-react';
+import { Check, Copy, Loader2, Play, Send, Sparkles, Trash2, Undo2, X } from 'lucide-react';
 import { askAssistant, AssistantEdits, AssistantReply, ChatTurn } from '../ai/assistant';
 import { detectLang, Lang, loadLang, saveLang, strings } from '../ai/i18n';
 import { LlmUnavailableError } from '../ai/llmClient';
@@ -37,6 +37,8 @@ interface Props {
   /** Review and apply edits to the XML; resolves after the diff dialog is confirmed or cancelled */
   onApplyEdits: (edits: AssistantEdits) => Promise<AssistantApplyResult>;
   onRestoreXml: (xml: string) => void;
+  /** Start the active process with the generated test variables. */
+  onRunWithVariables?: (vars: Record<string, unknown>) => void;
 }
 
 /** Minimal markdown: paragraphs, "-" lists, **bold**, `code`. */
@@ -111,6 +113,7 @@ export const AssistantPanel: React.FC<Props> = ({
   onSelectIds,
   onApplyEdits,
   onRestoreXml,
+  onRunWithVariables,
 }) => {
   const [lang, setLang] = useState<Lang>(loadLang);
   const t = strings(lang);
@@ -284,13 +287,25 @@ export const AssistantPanel: React.FC<Props> = ({
                 <div className="mt-2 pt-2 border-t border-slate-200">
                   <div className="text-[11px] text-slate-500 mb-1 flex items-center justify-between">
                     <span>{t.startVars}</span>
-                    <button
-                      type="button"
-                      className="flex items-center gap-1 text-violet-700 hover:underline"
-                      onClick={() => navigator.clipboard.writeText(JSON.stringify(m.reply!.startVariables))}
-                    >
-                      <Copy className="w-3 h-3" /> {t.copy}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {onRunWithVariables && (
+                        <button
+                          type="button"
+                          className="flex items-center gap-1 text-emerald-700 hover:underline"
+                          onClick={() => onRunWithVariables(m.reply!.startVariables!)}
+                          title="Start the active process with these variables"
+                        >
+                          <Play className="w-3 h-3" /> Run
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="flex items-center gap-1 text-violet-700 hover:underline"
+                        onClick={() => navigator.clipboard.writeText(JSON.stringify(m.reply!.startVariables))}
+                      >
+                        <Copy className="w-3 h-3" /> {t.copy}
+                      </button>
+                    </div>
                   </div>
                   <pre className="m-0 p-2 bg-slate-900 text-emerald-300 rounded text-[11px] overflow-x-auto">
                     {JSON.stringify(m.reply.startVariables, null, 2)}

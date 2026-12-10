@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Boxes,
   Check,
   Code,
   Command,
@@ -41,7 +42,7 @@ import { FlowablePanel } from './components/FlowablePanel';
 import { RunDock } from './components/RunDock';
 import { TaskQuickAction } from './components/TaskQuickAction';
 import { AddNodeDialog } from './components/AddNodeDialog';
-import { CatalogEntry } from './data/flowableNodeCatalog';
+import { CatalogEntry, getCatalogEntry } from './data/flowableNodeCatalog';
 import { NodePlan } from './ai/nodeAssistant';
 import { applyPlanToXml } from './utils/applyPlan';
 import { buildActivityRank } from './utils/activityOrder';
@@ -56,6 +57,7 @@ import {
   applyNodeChanges,
   createBlankProcessXml,
   deleteElementFromXml,
+  reconnectSequenceFlow,
   resetFlowWaypointsInXml,
   setFlowWaypointsInXml,
   setNodeBoundsInXml,
@@ -73,6 +75,7 @@ import { DeployDialog } from './components/DeployDialog';
 import { DeployHistoryDialog } from './components/DeployHistoryDialog';
 import { ProjectGraphDialog } from './components/ProjectGraphDialog';
 import { RunExplorerDialog } from './components/RunExplorerDialog';
+import { NodePalette, PALETTE_MIME } from './components/NodePalette';
 import { useProjectHistory } from './hooks/useProjectHistory';
 import { XmlSourceDrawer } from './components/XmlSourceDrawer';
 import { SAMPLE_WORKFLOWS } from './data/sampleWorkflows';
@@ -176,6 +179,7 @@ export default function App() {
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(true);
   const [isFileMenuOpen, setIsFileMenuOpen] = useState<boolean>(false);
   const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
+  const [isNodePaletteOpen, setIsNodePaletteOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
 
@@ -547,6 +551,22 @@ export default function App() {
     [diagram.nodes, handleSetNodeBounds]
   );
 
+  const handleResizeNode = useCallback(
+    (id: string, width: number, height: number) => {
+      const n = diagram.nodes.find((nd) => nd.id === id);
+      if (n) handleSetNodeBounds(id, { ...n.bounds, width, height }, n.bounds);
+    },
+    [diagram.nodes, handleSetNodeBounds]
+  );
+
+  const handleReconnectFlow = useCallback(
+    (flowId: string, endpoint: 'source' | 'target', nodeId: string) => {
+      setXmlText((prev) => reconnectSequenceFlow(prev, flowId, endpoint, nodeId));
+      showNotice(`Reconnected ${endpoint} of ${flowId}`);
+    },
+    [setXmlText, showNotice]
+  );
+
   const handleDeleteElement = useCallback((id: string) => {
     setXmlText((prev) => deleteElementFromXml(prev, id));
     setSelectedElementId(null);
@@ -565,6 +585,48 @@ export default function App() {
       return null;
     },
     [xmlText, setXmlText, activeProcessId]
+  );
+
+  const handleDropPaletteNode = useCallback(
+    (
+      catalogId: string,
+      position: { x: number; y: number },
+      parentId: string | null
+    ) => {
+      const entry = getCatalogEntry(catalogId);
+      if (!entry) return;
+      const selectedNode =
+        selectedElementKind === 'node' && selectedElementId
+          ? diagram.nodes.find((n) => n.id === selectedElementId)
+          : null;
+      if (entry.needsHost && !selectedNode) {
+        showNotice('Select a task or sub-process first, then drop the boundary event');
+        return;
+      }
+      const sameContainer = (selectedNode?.parentId ?? null) === (parentId ?? null);
+      const connectFromId =
+        selectedNode && sameContainer && !entry.needsHost && entry.element !== 'textAnnotation'
+          ? selectedNode.id
+          : null;
+      const result = addNodeToXml(xmlText, entry, {
+        connectFromId,
+        parentId,
+        hostId: entry.needsHost ? selectedNode?.id ?? null : null,
+        processId: activeProcessId,
+        position,
+      });
+      if ('error' in result) {
+        showNotice(result.error);
+        return;
+      }
+      setXmlText(result.xml);
+      setSelectedElementId(result.id);
+      setSelectedElementKind('node');
+      setFocusRequestNodeId(result.id);
+      setMultiIds([]);
+      showNotice(`Added ${entry.label}`);
+    },
+    [xmlText, selectedElementId, selectedElementKind, diagram.nodes, activeProcessId, setXmlText, showNotice]
   );
 
   const handleApplyPlan = useCallback(
@@ -932,6 +994,14 @@ export default function App() {
         run: () => setIsEditMode((v) => !v),
       },
       {
+        id: 'action:node-palette',
+        kind: 'action',
+        label: 'Toggle node palette',
+        detail: 'Drag BPMN elements onto the canvas',
+        keywords: 'palette node drag drop add element',
+        run: () => setIsNodePaletteOpen((v) => !v),
+      },
+      {
         id: 'action:xml',
         kind: 'action',
         label: 'Open XML source',
@@ -1113,6 +1183,7 @@ export default function App() {
     <div
       className="w-screen h-screen flex flex-col bg-[#F8FAFC] text-slate-900 overflow-hidden"
       onDragOver={(e) => {
+        if (e.dataTransfer.types.includes(PALETTE_MIME)) return;
         e.preventDefault();
         setIsDraggingFile(true);
       }}
@@ -1122,6 +1193,7 @@ export default function App() {
         }
       }}
       onDrop={(e) => {
+        if (e.dataTransfer.types.includes(PALETTE_MIME)) return;
         e.preventDefault();
         setIsDraggingFile(false);
         const file = e.dataTransfer.files?.[0];
@@ -1242,14 +1314,29 @@ export default function App() {
           </div>
 
           {isEditMode && !isDmnFile && (
-            <button
-              type="button"
-              onClick={() => setIsAddNodeOpen(true)}
-              className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <PlusSquare className="w-3.5 h-3.5" />
-              <span>Add Node</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setIsNodePaletteOpen((v) => !v)}
+                className={`flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  isNodePaletteOpen
+                    ? 'bg-slate-800 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+                title="Toggle drag-and-drop node palette"
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                <span>Palette</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsAddNodeOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <PlusSquare className="w-3.5 h-3.5" />
+                <span>Add Node</span>
+              </button>
+            </>
           )}
 
           <div className="w-px h-6 bg-slate-200" />
@@ -1433,6 +1520,8 @@ export default function App() {
             />
           ) : (
             <>
+              <NodePalette isOpen={isEditMode && isNodePaletteOpen} onClose={() => setIsNodePaletteOpen(false)} />
+
               <BpmnCanvas
                 diagram={diagram}
                 selectedElementId={selectedElementId}
@@ -1452,6 +1541,9 @@ export default function App() {
                 onResetFlowRoute={handleResetFlowRoute}
                 onOpenCallActivity={handleOpenCallActivity}
                 onOpenDmnTask={handleOpenDmnTask}
+                onDropPaletteNode={handleDropPaletteNode}
+                onResizeNode={handleResizeNode}
+                onReconnectFlow={handleReconnectFlow}
               />
 
               {!isAssistantOpen && assistantSelection.nodeIds.length + assistantSelection.flowIds.length > 0 && (
@@ -1474,6 +1566,7 @@ export default function App() {
                 onSelectIds={handleSelectIds}
                 onApplyEdits={handleApplyAssistantEdits}
                 onRestoreXml={setXmlText}
+                onRunWithVariables={handleRun}
               />
 
               {run.snapshot && !run.snapshot.finished && (

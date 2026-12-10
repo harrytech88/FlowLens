@@ -31,6 +31,20 @@ test('loads the app and creates a DMN decision table from the command palette', 
   await page.getByRole('button', { name: 'Close' }).first().click();
 });
 
+test('drags a node from the palette onto the canvas', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByRole('button', { name: /Palette/ }).click();
+  const item = page.locator('div[draggable="true"]').filter({ hasText: 'User Task' }).first();
+  const canvas = page.locator('div[data-canvas-bg="true"]').first();
+  const box = await canvas.boundingBox();
+  expect(box).not.toBeNull();
+  await item.dragTo(canvas, {
+    targetPosition: { x: Math.round((box?.width ?? 800) * 0.65), y: Math.round((box?.height ?? 600) * 0.45) },
+  });
+  await expect(page.getByText('Added User Task')).toBeVisible();
+});
+
 test('opens the form designer and validates a preview', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();

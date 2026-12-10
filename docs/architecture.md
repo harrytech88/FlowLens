@@ -46,7 +46,8 @@ project and lets agents edit it; changes are pushed back to the browser over SSE
 | DMN parsing | `src/utils/dmnParser.ts` | Parse decision tables, list decisions, DMN lint |
 | DMN editing | `src/utils/dmnEditor.ts` | Create DMN, update decision tables, rename decisions |
 | Project helpers | `src/utils/projectFiles.ts` | File names/kinds, process/decision catalogs, unique keys |
-| BPMN canvas | `src/components/BpmnCanvas.tsx` | SVG rendering, selection, pan/zoom, node drag, connection routing |
+| BPMN canvas | `src/components/BpmnCanvas.tsx` | SVG rendering, selection, pan/zoom, node drag/resize, connection routing/reconnect |
+| Node palette | `src/components/NodePalette.tsx` | Drag-and-drop catalog of BPMN elements |
 | DMN view | `src/components/DmnDecisionTable.tsx` | Decision-table grid editor |
 | Inspector | `src/components/PropertySidebar.tsx`, `NodePropertyEditor.tsx` | BPMN node/flow properties, Call Activity and DMN task resolvers |
 | Files bar | `src/components/ProjectFilesBar.tsx` | Multi-file tabs, create/rename/delete, process/decision selectors |
