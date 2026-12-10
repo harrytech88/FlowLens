@@ -1,0 +1,129 @@
+/*
+ * Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau)
+ * SPDX-License-Identifier: MIT
+ */
+
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #F8FAFC;
+    color: #0F172A;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for inspector and XML editor */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.25);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+/* Prism JavaScript & Code Syntax Highlighting Theme */
+.code-highlight-content .token.comment,
+.code-highlight-content .token.prolog,
+.code-highlight-content .token.doctype,
+.code-highlight-content .token.cdata {
+  color: #64748B;
+  font-style: italic;
+}
+
+.code-highlight-content .token.punctuation {
+  color: #94A3B8;
+}
+
+.code-highlight-content .token.namespace {
+  opacity: 0.8;
+}
+
+.code-highlight-content .token.property,
+.code-highlight-content .token.tag,
+.code-highlight-content .token.constant,
+.code-highlight-content .token.symbol,
+.code-highlight-content .token.deleted {
+  color: #F472B6;
+}
+
+.code-highlight-content .token.boolean,
+.code-highlight-content .token.number {
+  color: #FDBA74;
+}
+
+.code-highlight-content .token.selector,
+.code-highlight-content .token.attr-name,
+.code-highlight-content .token.string,
+.code-highlight-content .token.char,
+.code-highlight-content .token.builtin,
+.code-highlight-content .token.inserted {
+  color: #86EFAC;
+}
+
+.code-highlight-content .token.operator,
+.code-highlight-content .token.entity,
+.code-highlight-content .token.url,
+.code-highlight-content .language-css .token.string,
+.code-highlight-content .style .token.string {
+  color: #CBD5E1;
+}
+
+.code-highlight-content .token.atrule,
+.code-highlight-content .token.attr-value,
+.code-highlight-content .token.keyword {
+  color: #C084FC;
+  font-weight: 500;
+}
+
+.code-highlight-content .token.function,
+.code-highlight-content .token.class-name {
+  color: #67E8F9;
+  font-weight: 500;
+}
+
+.code-highlight-content .token.regex,
+.code-highlight-content .token.important,
+.code-highlight-content .token.variable {
+  color: #E2E8F0;
+}
+
+@keyframes flowDash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.animate-flow-dash {
+  animation: flowDash 0.8s linear infinite;
+}
+

@@ -1,0 +1,1112 @@
+/**
+ * Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau)
+ * SPDX-License-Identifier: MIT
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Code,
+  Download,
+  Eye,
+  FilePlus2,
+  FileUp,
+  PencilLine,
+  PlusSquare,
+  Search,
+  ChevronDown,
+  PanelRight,
+  Plug,
+  Server,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  createFlowableClient,
+  FlowableConfig,
+  loadFlowableConfig,
+  ProcessDefinition,
+  saveFlowableConfig,
+} from './api/flowable';
+import { computeRunOverlay, useFlowableRun } from './hooks/useFlowableRun';
+import { FlowablePanel } from './components/FlowablePanel';
+import { RunDock } from './components/RunDock';
+import { TaskQuickAction } from './components/TaskQuickAction';
+import { AddNodeDialog } from './components/AddNodeDialog';
+import { CatalogEntry } from './data/flowableNodeCatalog';
+import { NodePlan } from './ai/nodeAssistant';
+import { applyPlanToXml } from './utils/applyPlan';
+import { buildActivityRank } from './utils/activityOrder';
+import { AssistantPanel } from './components/AssistantPanel';
+import { AssistantEdits } from './ai/assistant';
+import { applyEditsToXml } from './utils/applyEdits';
+import { useProjectSync } from './sync/useProjectSync';
+import { McpConnectDialog } from './components/McpConnectDialog';
+import {
+  AddNodeOptions,
+  addNodeToXml,
+  applyNodeChanges,
+  createBlankProcessXml,
+  deleteElementFromXml,
+  resetFlowWaypointsInXml,
+  setFlowWaypointsInXml,
+  setNodeBoundsInXml,
+  FlowChanges,
+  NodeChanges,
+  updateSequenceFlow,
+} from './utils/bpmnEditor';
+import { BpmnCanvas } from './components/BpmnCanvas';
+import { PropertySidebar } from './components/PropertySidebar';
+import { ProjectFilesBar } from './components/ProjectFilesBar';
+import { DmnDecisionTable } from './components/DmnDecisionTable';
+import { XmlSourceDrawer } from './components/XmlSourceDrawer';
+import { SAMPLE_WORKFLOWS } from './data/sampleWorkflows';
+import { BpmnBounds, BpmnWaypoint, DmnDecisionTable as DmnTableModel, DmnDocument, ParsedBpmnDiagram, ProjectFile } from './types/bpmn';
+import {
+  NodeEditPayload,
+  listProcesses,
+  parseBpmnXml,
+  updateBpmnNodeInXml,
+} from './utils/bpmnParser';
+import {
+  fileKind,
+  sanitizeFileName,
+  uniqueFileName,
+  uniqueProcessKey,
+  uniqueDecisionKey,
+  projectProcesses,
+  projectDecisions,
+} from './utils/projectFiles';
+import { createBlankDmnXml, updateDmnDecisionMeta, updateDmnDecisionTable } from './utils/dmnEditor';
+import { parseDmnXml } from './utils/dmnParser';
+
+export default function App() {
+  // A project is a set of BPMN files; each file may contain one or more process definitions.
+  const [files, setFiles] = useState<ProjectFile[]>([
+    { name: 'loan-underwriting.bpmn20.xml', xml: SAMPLE_WORKFLOWS[0].xml, kind: 'bpmn' },
+  ]);
+  const [activeFileName, setActiveFileName] = useState<string>('loan-underwriting.bpmn20.xml');
+  const [requestedProcessId, setRequestedProcessId] = useState<string | null>(null);
+  const [requestedDecisionId, setRequestedDecisionId] = useState<string | null>(null);
+  const [parseError, setParseError] = useState<string | null>(null);
+
+  const activeFile = files.find((f) => f.name === activeFileName) ?? files[0];
+  const fileName = activeFile?.name ?? 'project.bpmn20.xml';
+  const xmlText = activeFile?.xml ?? '';
+  const activeKind = activeFile?.kind ?? fileKind(fileName);
+  const isDmnFile = activeKind === 'dmn';
+  const processes = useMemo(() => (isDmnFile ? [] : listProcesses(xmlText)), [xmlText, isDmnFile]);
+  const activeProcessId = useMemo(() => {
+    if (requestedProcessId && processes.some((p) => p.id === requestedProcessId)) {
+      return requestedProcessId;
+    }
+    return processes[0]?.id ?? null;
+  }, [requestedProcessId, processes]);
+
+  useEffect(() => {
+    if (files.length && !files.some((f) => f.name === activeFileName)) {
+      setActiveFileName(files[0].name);
+      setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+    }
+  }, [files, activeFileName]);
+
+  /** Update the XML of the active file (keeps the multi-file project intact). */
+  const setXmlText = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      setFiles((prev) =>
+        prev.map((f) =>
+          f.name === activeFileName
+            ? { ...f, xml: typeof next === 'function' ? (next as (x: string) => string)(f.xml) : next }
+            : f
+        )
+      );
+    },
+    [activeFileName]
+  );
+
+  // Default mode is View Mode (isEditMode = false)
+  const [isEditMode, setIsEditMode] = useState<boolean>(false);
+  const [savedNotice, setSavedNotice] = useState<boolean>(false);
+
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(
+    'taskComputeRiskScore'
+  );
+  const [selectedElementKind, setSelectedElementKind] = useState<'node' | 'flow' | null>('node');
+  const [hoveredElementId, setHoveredElementId] = useState<string | null>(null);
+  const [focusRequestNodeId, setFocusRequestNodeId] = useState<string | null>(null);
+
+  const [showNotes, setShowNotes] = useState<boolean>(false);
+  const [isXmlDrawerOpen, setIsXmlDrawerOpen] = useState<boolean>(false);
+  const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(true);
+  const [isFileMenuOpen, setIsFileMenuOpen] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // ---- Flowable server integration ----
+  const [flowableConfig, setFlowableConfig] = useState<FlowableConfig>(loadFlowableConfig);
+  const client = useMemo(() => createFlowableClient(flowableConfig), [flowableConfig]);
+  const [isFlowableOpen, setIsFlowableOpen] = useState<boolean>(false);
+  const [deployedFiles, setDeployedFiles] = useState<Record<string, string> | null>(null);
+  const [definitionsReload, setDefinitionsReload] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [isAddNodeOpen, setIsAddNodeOpen] = useState(false);
+  const run = useFlowableRun(client);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    setTimeout(() => setNotice((cur) => (cur === msg ? null : cur)), 5000);
+  }, []);
+
+  const handleConfigChange = useCallback((cfg: FlowableConfig) => {
+    setFlowableConfig(cfg);
+    saveFlowableConfig(cfg);
+  }, []);
+
+  // Keep the last valid parsed diagram per file/process even if the user is mid-edit.
+  const lastValidDiagramRef = useRef(new Map<string, ParsedBpmnDiagram>());
+  const diagramKey = `${fileName}:${activeProcessId ?? ''}`;
+
+  const diagram = useMemo<ParsedBpmnDiagram>(() => {
+    if (isDmnFile) {
+      // BPMN-only components are hidden for DMN; keep a harmless previous/fallback diagram.
+      return lastValidDiagramRef.current.values().next().value ?? parseBpmnXml(SAMPLE_WORKFLOWS[0].xml);
+    }
+    try {
+      const parsed = parseBpmnXml(xmlText, activeProcessId ?? undefined);
+      lastValidDiagramRef.current.set(diagramKey, parsed);
+      setParseError(null);
+      return parsed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to parse BPMN 2.0 XML.';
+      setParseError(msg);
+      const cached = lastValidDiagramRef.current.get(diagramKey);
+      if (cached) return cached;
+      return parseBpmnXml(SAMPLE_WORKFLOWS[0].xml);
+    }
+  }, [xmlText, activeProcessId, diagramKey, isDmnFile]);
+
+  const lastValidDmnRef = useRef(new Map<string, DmnDocument>());
+  const dmnDocument = useMemo<DmnDocument | null>(() => {
+    if (!isDmnFile) return null;
+    try {
+      const parsed = parseDmnXml(xmlText);
+      lastValidDmnRef.current.set(fileName, parsed);
+      setParseError(null);
+      return parsed;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to parse DMN XML.';
+      setParseError(msg);
+      return lastValidDmnRef.current.get(fileName) ?? null;
+    }
+  }, [xmlText, fileName, isDmnFile]);
+
+  const dmnDecisions = dmnDocument?.decisions ?? [];
+  const activeDecisionId = useMemo(() => {
+    if (requestedDecisionId && dmnDecisions.some((d) => d.id === requestedDecisionId)) {
+      return requestedDecisionId;
+    }
+    return dmnDecisions[0]?.id ?? null;
+  }, [requestedDecisionId, dmnDecisions]);
+  const activeDecision = useMemo(
+    () => dmnDecisions.find((d) => d.id === activeDecisionId) ?? null,
+    [dmnDecisions, activeDecisionId]
+  );
+
+  const projectTargets = useMemo(() => projectProcesses(files), [files]);
+  const decisionTargets = useMemo(() => projectDecisions(files), [files]);
+
+  /** Add a new BPMN file or replace the XML of an existing one. */
+  const upsertFile = useCallback(
+    (rawName: string, xml: string, activate = true): string => {
+      const safe = sanitizeFileName(rawName, 'flow');
+      const targetName = files.some((f) => f.name === safe) ? safe : uniqueFileName(files, safe);
+      setFiles((prev) =>
+        prev.some((f) => f.name === targetName)
+          ? prev.map((f) => (f.name === targetName ? { ...f, xml, kind: fileKind(targetName) } : f))
+          : [...prev, { name: targetName, xml, kind: fileKind(targetName) }]
+      );
+      if (activate) {
+        setActiveFileName(targetName);
+        if (targetName !== activeFileName) {
+          setRequestedProcessId(null);
+          setRequestedDecisionId(null);
+        }
+      }
+      return targetName;
+    },
+    [files, activeFileName]
+  );
+
+  const handleApplyCustomXml = useCallback(
+    (nextXml: string, nextFileName?: string) => {
+      try {
+        const targetName = nextFileName ?? fileName;
+        const kind = fileKind(targetName);
+        const parsed = kind === 'dmn' ? parseDmnXml(nextXml) : parseBpmnXml(nextXml);
+        const openedName = upsertFile(targetName, nextXml, true);
+        setParseError(null);
+        setMultiIds([]);
+        if (kind === 'dmn') {
+          setSelectedElementId(null);
+          setSelectedElementKind(null);
+          setRequestedDecisionId((parsed as DmnDocument).decisions[0]?.id ?? null);
+        } else {
+          const bpmn = parsed as ParsedBpmnDiagram;
+          const firstTask =
+            bpmn.nodes.find((n) => n.category === 'task') ||
+            bpmn.nodes.find((n) => n.category !== 'subprocess') ||
+            bpmn.nodes[0];
+          setSelectedElementId(firstTask ? firstTask.id : null);
+          setSelectedElementKind(firstTask ? 'node' : null);
+        }
+        return openedName;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Invalid BPMN/DMN XML';
+        setParseError(msg);
+        return null;
+      }
+    },
+    [upsertFile, fileName]
+  );
+
+  const handleSelectFile = useCallback(
+    (name: string) => {
+      if (!files.some((f) => f.name === name) || name === activeFileName) return;
+      setActiveFileName(name);
+      setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+      setMultiIds([]);
+      setSelectedElementId(null);
+      setSelectedElementKind(null);
+      setFocusRequestNodeId(null);
+    },
+    [files, activeFileName]
+  );
+
+  const handleSelectProcess = useCallback((id: string) => {
+    setRequestedProcessId(id);
+    setMultiIds([]);
+    setSelectedElementId(null);
+    setSelectedElementKind(null);
+    setFocusRequestNodeId(null);
+  }, []);
+
+  const handleCreateFile = useCallback(() => {
+    const key = uniqueProcessKey(files, 'process');
+    const name = uniqueFileName(files, `${key}.bpmn20.xml`);
+    const xml = createBlankProcessXml(key, 'New process');
+    setFiles((prev) => [...prev, { name, xml, kind: 'bpmn' }]);
+    setActiveFileName(name);
+    setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+    setMultiIds([]);
+    setSelectedElementId(null);
+    setSelectedElementKind(null);
+    setIsEditMode(true);
+    showNotice(`Created ${name}`);
+  }, [files, showNotice]);
+
+  const handleCreateDmnFile = useCallback(() => {
+    const key = uniqueDecisionKey(files, 'decision');
+    const name = uniqueFileName(files, `${key}.dmn`);
+    const xml = createBlankDmnXml(key, 'New decision');
+    setFiles((prev) => [...prev, { name, xml, kind: 'dmn' }]);
+    setActiveFileName(name);
+    setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+    setMultiIds([]);
+    setSelectedElementId(null);
+    setSelectedElementKind(null);
+    setIsEditMode(true);
+    showNotice(`Created ${name}`);
+  }, [files, showNotice]);
+
+  const handleRenameFile = useCallback(
+    (raw: string) => {
+      const safe = sanitizeFileName(raw, fileName);
+      if (safe === activeFileName) return;
+      const others = files.filter((f) => f.name !== activeFileName);
+      const name = others.some((f) => f.name === safe) ? uniqueFileName(others, safe) : safe;
+      setFiles((prev) => prev.map((f) => (f.name === activeFileName ? { ...f, name } : f)));
+      setActiveFileName(name);
+      setDeployedFiles((prev) => {
+        if (!prev || prev[activeFileName] === undefined) return prev;
+        const next = { ...prev, [name]: prev[activeFileName] };
+        delete next[activeFileName];
+        return next;
+      });
+      showNotice(`Renamed ${activeFileName} → ${name}`);
+    },
+    [files, activeFileName, fileName, showNotice]
+  );
+
+  const handleDeleteFile = useCallback(
+    (name: string) => {
+      if (files.length <= 1) {
+        showNotice('A project needs at least one BPMN/DMN file');
+        return;
+      }
+      const remaining = files.filter((f) => f.name !== name);
+      const wasActive = name === activeFileName;
+      setFiles(remaining);
+      if (wasActive) {
+        setActiveFileName(remaining[0].name);
+        setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+        setMultiIds([]);
+        setSelectedElementId(null);
+        setSelectedElementKind(null);
+      }
+      setDeployedFiles((prev) => {
+        if (!prev || prev[name] === undefined) return prev;
+        const next = { ...prev };
+        delete next[name];
+        return next;
+      });
+      showNotice(`Deleted ${name}`);
+    },
+    [files, activeFileName, showNotice]
+  );
+
+  const handleOpenProcess = useCallback(
+    (targetFile: string, processId: string) => {
+      if (!files.some((f) => f.name === targetFile)) return;
+      setActiveFileName(targetFile);
+      setRequestedProcessId(processId);
+      setMultiIds([]);
+      setSelectedElementId(null);
+      setSelectedElementKind(null);
+      setFocusRequestNodeId(null);
+      showNotice(`Opened ${targetFile} · ${processId}`);
+    },
+    [files, showNotice]
+  );
+
+  const handleOpenCallActivity = useCallback(
+    (calledElement: string) => {
+      const target = projectTargets.find((t) => t.processId === calledElement);
+      if (target) handleOpenProcess(target.fileName, target.processId);
+      else showNotice(`No process with key "${calledElement}" exists in this project`);
+    },
+    [projectTargets, handleOpenProcess, showNotice]
+  );
+
+  const handleSelectDecision = useCallback((id: string) => {
+    setRequestedDecisionId(id);
+    setMultiIds([]);
+    setSelectedElementId(null);
+    setSelectedElementKind(null);
+  }, []);
+
+  const handleOpenDecision = useCallback(
+    (targetFile: string, decisionId: string) => {
+      if (!files.some((f) => f.name === targetFile)) return;
+      setActiveFileName(targetFile);
+      setRequestedDecisionId(decisionId);
+      setRequestedProcessId(null);
+      setMultiIds([]);
+      setSelectedElementId(null);
+      setSelectedElementKind(null);
+      showNotice(`Opened ${targetFile} · decision ${decisionId}`);
+    },
+    [files, showNotice]
+  );
+
+  const handleOpenDmnTask = useCallback(
+    (decisionKey: string) => {
+      const target = decisionTargets.find((t) => t.decisionId === decisionKey);
+      if (target) handleOpenDecision(target.fileName, target.decisionId);
+      else showNotice(`No decision with key "${decisionKey}" exists in this project`);
+    },
+    [decisionTargets, handleOpenDecision, showNotice]
+  );
+
+  const handleUpdateNode = useCallback((nodeId: string, updates: NodeEditPayload) => {
+    setXmlText((prevXml) => updateBpmnNodeInXml(prevXml, nodeId, updates));
+  }, [setXmlText]);
+
+  const handleApplyNodeChanges = useCallback((nodeId: string, changes: NodeChanges) => {
+    setXmlText((prev) => applyNodeChanges(prev, nodeId, changes));
+  }, [setXmlText]);
+
+  const handleApplyFlowChanges = useCallback((flowId: string, changes: FlowChanges) => {
+    setXmlText((prev) => updateSequenceFlow(prev, flowId, changes));
+  }, [setXmlText]);
+
+  const handleUpdateDmnTable = useCallback(
+    (decisionId: string, table: DmnTableModel) => {
+      setXmlText((prev) => updateDmnDecisionTable(prev, decisionId, table));
+    },
+    [setXmlText]
+  );
+
+  const handleUpdateDmnDecisionMeta = useCallback(
+    (decisionId: string, meta: { id?: string; name?: string }) => {
+      setXmlText((prev) => updateDmnDecisionMeta(prev, decisionId, meta));
+      if (meta.id) setRequestedDecisionId(meta.id);
+    },
+    [setXmlText]
+  );
+
+  const handleChangeFlowWaypoints = useCallback(
+    (flowId: string, waypoints: BpmnWaypoint[]) => {
+      setXmlText((prev) => setFlowWaypointsInXml(prev, flowId, waypoints));
+    },
+    [setXmlText]
+  );
+
+  const handleResetFlowRoute = useCallback((flowId: string) => {
+    setXmlText((prev) => resetFlowWaypointsInXml(prev, flowId));
+  }, [setXmlText]);
+
+  const handleSetNodeBounds = useCallback((id: string, b: BpmnBounds, current: BpmnBounds) => {
+    setXmlText((prev) => setNodeBoundsInXml(prev, id, b, current));
+  }, [setXmlText]);
+
+  const handleMoveNode = useCallback(
+    (id: string, x: number, y: number) => {
+      const n = diagram.nodes.find((nd) => nd.id === id);
+      if (n) handleSetNodeBounds(id, { ...n.bounds, x, y }, n.bounds);
+    },
+    [diagram.nodes, handleSetNodeBounds]
+  );
+
+  const handleDeleteElement = useCallback((id: string) => {
+    setXmlText((prev) => deleteElementFromXml(prev, id));
+    setSelectedElementId(null);
+    setSelectedElementKind(null);
+  }, [setXmlText]);
+
+  const handleAddNode = useCallback(
+    (entry: CatalogEntry, opts: AddNodeOptions): string | null => {
+      const result = addNodeToXml(xmlText, entry, { ...opts, processId: activeProcessId });
+      if ('error' in result) return result.error;
+      setXmlText(result.xml);
+      setSelectedElementId(result.id);
+      setSelectedElementKind('node');
+      setFocusRequestNodeId(result.id);
+      setIsAddNodeOpen(false);
+      return null;
+    },
+    [xmlText, setXmlText, activeProcessId]
+  );
+
+  const handleApplyPlan = useCallback(
+    (plan: NodePlan, parentId: string | null): string | null => {
+      const r = applyPlanToXml(xmlText, plan, {
+        selectedNodeId: selectedElementKind === 'node' ? selectedElementId : null,
+        parentId,
+        processId: activeProcessId,
+      });
+      if ('error' in r) return r.error;
+      setXmlText(r.xml);
+      setSelectedElementId(r.ids[0]);
+      setSelectedElementKind('node');
+      setFocusRequestNodeId(r.ids[0]);
+      setIsAddNodeOpen(false);
+      showNotice(`Added ${r.ids.length} node(s)${r.warnings.length ? ' — ' + r.warnings.join('; ') : ''}`);
+      return null;
+    },
+    [xmlText, selectedElementId, selectedElementKind, showNotice, setXmlText, activeProcessId]
+  );
+
+  const handleNewProcess = useCallback(() => {
+    handleCreateFile();
+    run.clear();
+  }, [handleCreateFile, run]);
+
+  const handleLoadDefinition = useCallback(
+    (def: ProcessDefinition, xml: string) => {
+      const openedName = handleApplyCustomXml(xml, def.resourceName || `${def.key}.bpmn20.xml`);
+      if (openedName) setDeployedFiles((prev) => ({ ...(prev ?? {}), [openedName]: xml }));
+      run.clear();
+    },
+    [handleApplyCustomXml, run]
+  );
+
+  const deployCurrent = useCallback(async () => {
+    if (!files.length) throw new Error('The project has no BPMN/DMN files');
+    for (const f of files) {
+      try {
+        if ((f.kind ?? fileKind(f.name)) === 'dmn') parseDmnXml(f.xml);
+        else parseBpmnXml(f.xml);
+      } catch (e) {
+        throw new Error(`${f.name}: ${(e as Error).message}`);
+      }
+    }
+    const d = await client.deploy(files.map((f) => ({ name: f.name, content: f.xml })));
+    setDeployedFiles(Object.fromEntries(files.map((f) => [f.name, f.xml])));
+    setDefinitionsReload((n) => n + 1);
+    showNotice(`Registered ${files.length} BPMN file(s) in one deployment (${d.id})`);
+  }, [client, files, showNotice]);
+
+  const dirtyFileNames = useMemo(
+    () => new Set(files.filter((f) => !deployedFiles || deployedFiles[f.name] !== f.xml).map((f) => f.name)),
+    [files, deployedFiles]
+  );
+  const isDirty = useMemo(
+    () =>
+      !deployedFiles ||
+      files.some((f) => deployedFiles[f.name] !== f.xml) ||
+      Object.keys(deployedFiles).some((name) => !files.some((f) => f.name === name)),
+    [files, deployedFiles]
+  );
+
+  const handleRun = useCallback(
+    (vars: Record<string, unknown>) => void run.start(diagram.process.id, vars),
+    [run, diagram.process.id]
+  );
+
+  const handleDeployAndRun = useCallback(
+    async (vars: Record<string, unknown>) => {
+      try {
+        await deployCurrent();
+      } catch (e) {
+        showNotice('Deploy failed: ' + (e as Error).message);
+        return;
+      }
+      void run.start(diagram.process.id, vars);
+    },
+    [deployCurrent, run, diagram.process.id, showNotice]
+  );
+
+  const activityRank = useMemo(() => buildActivityRank(diagram), [diagram]);
+  const activityRankOf = useCallback((id: string) => activityRank.get(id), [activityRank]);
+
+  const runOverlay = useMemo(() => computeRunOverlay(diagram, run.snapshot), [diagram, run.snapshot]);
+
+  const handleSaveXml = useCallback(() => {
+    const blob = new Blob([xmlText], { type: 'application/xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName || `${diagram.process.id || 'workflow'}.bpmn20.xml`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2000);
+  }, [xmlText, fileName, diagram.process.id]);
+
+  const handleFileUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const content = event.target?.result;
+      if (typeof content === 'string') {
+        handleApplyCustomXml(content, file.name);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // Multi-selection (Shift/Ctrl/Cmd+click) used by the AI assistant; the primary selection drives the inspector.
+  const [multiIds, setMultiIds] = useState<string[]>([]);
+  const [isAssistantOpen, setIsAssistantOpen] = useState(false);
+
+  const handleSelectElement = useCallback(
+    (id: string | null, kind: 'node' | 'flow' = 'node', additive = false) => {
+      if (additive && id) {
+        setMultiIds((prev) => {
+          const base = prev.length ? prev : selectedElementId ? [selectedElementId] : [];
+          return base.includes(id) ? base.filter((x) => x !== id) : [...base, id];
+        });
+      } else {
+        setMultiIds([]);
+      }
+      setSelectedElementId(id);
+      setSelectedElementKind(id ? kind : null);
+    },
+    [selectedElementId]
+  );
+
+  const assistantSelection = useMemo(() => {
+    const ids = multiIds.length ? multiIds : selectedElementId ? [selectedElementId] : [];
+    const nodeSet = new Set(diagram.nodes.map((n) => n.id));
+    const flowSet = new Set(diagram.sequenceFlows.map((fl) => fl.id));
+    return {
+      nodeIds: ids.filter((i) => nodeSet.has(i)),
+      flowIds: ids.filter((i) => flowSet.has(i)),
+    };
+  }, [multiIds, selectedElementId, diagram]);
+  const multiIdSet = useMemo(() => new Set(multiIds), [multiIds]);
+
+  const handleSelectIds = useCallback(
+    (ids: string[]) => {
+      const valid = ids.filter((i) => diagram.nodes.some((n) => n.id === i) || diagram.sequenceFlows.some((fl) => fl.id === i));
+      if (!valid.length) return;
+      setMultiIds(valid.length > 1 ? valid : []);
+      setSelectedElementId(valid[0]);
+      setSelectedElementKind(diagram.nodes.some((n) => n.id === valid[0]) ? 'node' : 'flow');
+      if (diagram.nodes.some((n) => n.id === valid[0])) setFocusRequestNodeId(valid[0]);
+    },
+    [diagram]
+  );
+
+  // ---- MCP bridge: agents (Claude Code, Codex, ...) read/edit the open project ----
+  const [isMcpDialogOpen, setIsMcpDialogOpen] = useState(false);
+  const handleRemoteFiles = useCallback(
+    (
+      nextFiles: ProjectFile[],
+      remoteActive: string | undefined,
+      remoteProcessId: string | undefined,
+      label: string | undefined
+    ) => {
+      if (!nextFiles.length) return;
+      setFiles(nextFiles);
+      setActiveFileName((current) => {
+        if (remoteActive && nextFiles.some((f) => f.name === remoteActive)) return remoteActive;
+        return nextFiles.some((f) => f.name === current) ? current : nextFiles[0].name;
+      });
+      if (remoteProcessId !== undefined) setRequestedProcessId(remoteProcessId);
+      setParseError(null);
+      showNotice(
+        label ? `AI agent updated the project (${label})` : 'Restored the persisted project'
+      );
+    },
+    [showNotice]
+  );
+  const syncStatus = useProjectSync({
+    files,
+    activeFileName,
+    activeProcessId,
+    selectionIds: [...assistantSelection.nodeIds, ...assistantSelection.flowIds],
+    onRemoteFiles: handleRemoteFiles,
+    onRemoteSelect: handleSelectIds,
+  });
+
+  const handleApplyAssistantEdits = useCallback(
+    (edits: AssistantEdits): { prevXml: string; warnings: string[] } | { error: string } => {
+      const r = applyEditsToXml(xmlText, edits, assistantSelection.nodeIds[0] ?? null, activeProcessId);
+      if (r.xml === xmlText) return { error: r.warnings[0] ?? 'The change had no effect on the diagram.' };
+      setXmlText(r.xml);
+      if (r.newIds.length) handleSelectIds(r.newIds);
+      return { prevXml: xmlText, warnings: r.warnings };
+    },
+    [xmlText, assistantSelection, handleSelectIds, setXmlText, activeProcessId]
+  );
+
+  const handleFocusNode = useCallback((nodeId: string) => {
+    setFocusRequestNodeId(nodeId);
+  }, []);
+
+  const handleClearFocusRequest = useCallback(() => {
+    setFocusRequestNodeId(null);
+  }, []);
+
+  return (
+    <div
+      className="w-screen h-screen flex flex-col bg-[#F8FAFC] text-slate-900 overflow-hidden"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsDraggingFile(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) {
+          handleFileUpload(file);
+        }
+      }}
+    >
+      {/* Top Header: Brand + Process Info + View/Edit Mode Toggle + Save XML + Open BPMN XML */}
+      <header className="h-14 shrink-0 flex items-center justify-between px-6 bg-white border-b border-slate-200 z-20 gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          <a
+            href="#top"
+            onClick={(e) => e.preventDefault()}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap"
+          >
+            FlowLens
+          </a>
+
+          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-500 min-w-0 truncate border-l border-slate-200 pl-4">
+            {isDmnFile && (
+              <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 font-semibold text-[10px] uppercase tracking-wide">
+                DMN
+              </span>
+            )}
+            <span className="font-semibold text-slate-900 truncate">
+              {isDmnFile ? activeDecision?.name ?? 'DMN decision' : diagram.process.name}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono text-slate-500 truncate">{fileName}</span>
+            {!isDmnFile && !diagram.hasExplicitDiCoordinates && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-700 font-medium">Auto-Layout</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Right controls: search | mode | (Add Node) | panel toggles | File menu */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="relative w-40 lg:w-52">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search nodes..."
+              className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-100 hover:bg-slate-200/60 focus:bg-white border border-transparent focus:border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none transition-colors"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* View / Edit */}
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80">
+            <button
+              type="button"
+              onClick={() => setIsEditMode(false)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                !isEditMode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsEditMode(true)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                isEditMode ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <PencilLine className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </button>
+          </div>
+
+          {isEditMode && !isDmnFile && (
+            <button
+              type="button"
+              onClick={() => setIsAddNodeOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <PlusSquare className="w-3.5 h-3.5" />
+              <span>Add Node</span>
+            </button>
+          )}
+
+          <div className="w-px h-6 bg-slate-200" />
+
+          {/* Panel toggles */}
+          <div className="flex items-center gap-0.5">
+            {[
+              { label: 'Flowable server', icon: Server, on: isFlowableOpen, toggle: () => setIsFlowableOpen((v) => !v) },
+              { label: 'XML source', icon: Code, on: isXmlDrawerOpen, toggle: () => setIsXmlDrawerOpen((v) => !v) },
+              { label: 'MCP agent bridge', icon: Plug, on: syncStatus === 'connected', toggle: () => setIsMcpDialogOpen(true) },
+              { label: 'AI assistant', icon: Sparkles, on: isAssistantOpen, toggle: () => setIsAssistantOpen((v) => !v) },
+              { label: 'Properties panel', icon: PanelRight, on: isInspectorOpen, toggle: () => setIsInspectorOpen((v) => !v) },
+            ].map(({ label, icon: Icon, on, toggle }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={toggle}
+                title={`${on ? 'Hide' : 'Show'} ${label}`}
+                aria-pressed={on}
+                className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                  on ? 'bg-blue-50 text-blue-700' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </button>
+            ))}
+          </div>
+
+          {/* File menu */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xml,.bpmn,.bpmn20.xml,.dmn"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                handleFileUpload(file);
+                e.target.value = '';
+              }
+            }}
+          />
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsFileMenuOpen((v) => !v)}
+              className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <span>File</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+            {isFileMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setIsFileMenuOpen(false)} />
+                <div className="absolute right-0 top-full mt-1.5 z-50 w-52 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-xs">
+                  {[
+                    { label: 'New blank process', icon: FilePlus2, run: handleNewProcess },
+                    { label: 'Open BPMN / DMN file…', icon: FileUp, run: () => fileInputRef.current?.click() },
+                    { label: savedNotice ? 'Saved' : 'Save XML (download)', icon: savedNotice ? Check : Download, run: handleSaveXml },
+                    { label: 'Connect AI agent (MCP)…', icon: Plug, run: () => setIsMcpDialogOpen(true) },
+                  ].map(({ label, icon: Icon, run }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        setIsFileMenuOpen(false);
+                        run();
+                      }}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-slate-700 hover:bg-slate-50"
+                    >
+                      <Icon className="w-3.5 h-3.5 text-slate-500" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <ProjectFilesBar
+        files={files}
+        activeFileName={fileName}
+        processes={processes}
+        activeProcessId={activeProcessId}
+        decisions={dmnDecisions}
+        activeDecisionId={activeDecisionId}
+        dirtyFiles={dirtyFileNames}
+        onSelectFile={handleSelectFile}
+        onSelectProcess={handleSelectProcess}
+        onSelectDecision={handleSelectDecision}
+        onCreateFile={handleCreateFile}
+        onCreateDmnFile={handleCreateDmnFile}
+        onRenameFile={handleRenameFile}
+        onDeleteFile={handleDeleteFile}
+      />
+
+      {/* Main Workspace Container */}
+      <main className="flex-1 flex flex-col lg:flex-row min-h-0 relative overflow-hidden">
+        {/* Flowable server: register / list / load */}
+        <FlowablePanel
+          isOpen={isFlowableOpen}
+          client={client}
+          config={flowableConfig}
+          onConfigChange={handleConfigChange}
+          activeDefinitionKey={isDmnFile ? '' : diagram.process.id}
+          onLoadDefinition={handleLoadDefinition}
+          onClose={() => setIsFlowableOpen(false)}
+          reloadToken={definitionsReload}
+          onDeployed={(m) => {
+            showNotice(m);
+          }}
+        />
+
+        {/* Live XML Source Drawer */}
+        <XmlSourceDrawer
+          isOpen={isXmlDrawerOpen}
+          xmlText={xmlText}
+          diagram={diagram}
+          mode={activeKind}
+          fileName={fileName}
+          dmnDecisions={dmnDecisions}
+          selectedElementId={selectedElementId}
+          hoveredElementId={hoveredElementId}
+          parseError={parseError}
+          onClose={() => setIsXmlDrawerOpen(false)}
+          onApplyXml={(nextXml) => handleApplyCustomXml(nextXml, fileName)}
+          onSelectElement={handleSelectElement}
+          onHoverElement={setHoveredElementId}
+          onFocusNode={handleFocusNode}
+        />
+
+        {/* Interactive BPMN 2.0 Diagram Viewport */}
+        <div className="flex-1 h-full min-w-0 flex flex-col">
+        <div className="flex-1 min-h-0 relative">
+          {notice && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2 bg-slate-900 text-white text-xs rounded-lg shadow-lg max-w-xl break-words">
+              {notice}
+            </div>
+          )}
+          {parseError && !isXmlDrawerOpen && (
+            <div className="absolute top-3 left-4 right-4 z-20 px-4 py-2.5 bg-red-50 border border-red-200 rounded-lg flex items-center justify-between text-xs text-red-800 shadow-xs">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span className="font-mono">{parseError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsXmlDrawerOpen(true)}
+                className="px-2.5 py-1 bg-red-100 hover:bg-red-200 text-red-900 font-medium rounded transition-colors whitespace-nowrap"
+              >
+                Inspect XML
+              </button>
+            </div>
+          )}
+
+          {isDmnFile ? (
+            <DmnDecisionTable
+              decision={activeDecision}
+              onChange={handleUpdateDmnTable}
+              onChangeMeta={handleUpdateDmnDecisionMeta}
+            />
+          ) : (
+            <>
+              <BpmnCanvas
+                diagram={diagram}
+                selectedElementId={selectedElementId}
+                hoveredElementId={hoveredElementId}
+                onSelectElement={handleSelectElement}
+                onHoverElement={setHoveredElementId}
+                showNotes={showNotes}
+                onToggleNotes={() => setShowNotes((prev) => !prev)}
+                searchQuery={searchQuery}
+                focusRequestNodeId={focusRequestNodeId}
+                onClearFocusRequest={handleClearFocusRequest}
+                runOverlay={runOverlay}
+                selectedIds={multiIdSet}
+                isEditMode={isEditMode}
+                onMoveNode={handleMoveNode}
+                onChangeFlowWaypoints={handleChangeFlowWaypoints}
+                onResetFlowRoute={handleResetFlowRoute}
+                onOpenCallActivity={handleOpenCallActivity}
+                onOpenDmnTask={handleOpenDmnTask}
+              />
+
+              {!isAssistantOpen && assistantSelection.nodeIds.length + assistantSelection.flowIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsAssistantOpen(true)}
+                  className="absolute top-3 left-3 z-20 flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-violet-600 hover:bg-violet-500 rounded-full shadow-lg"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Ask AI ({assistantSelection.nodeIds.length + assistantSelection.flowIds.length})
+                </button>
+              )}
+
+              <AssistantPanel
+                isOpen={isAssistantOpen}
+                diagram={diagram}
+                selection={assistantSelection}
+                run={run.snapshot}
+                onClose={() => setIsAssistantOpen(false)}
+                onSelectIds={handleSelectIds}
+                onApplyEdits={handleApplyAssistantEdits}
+                onRestoreXml={setXmlText}
+              />
+
+              {run.snapshot && !run.snapshot.finished && (
+                <TaskQuickAction
+                  key={run.snapshot.instanceId}
+                  tasks={run.snapshot.tasks}
+                  diagram={diagram}
+                  onComplete={(id, vars) => void run.completeTask(id, vars)}
+                  onFocusNode={(id) => {
+                    handleSelectElement(id, 'node');
+                    handleFocusNode(id);
+                  }}
+                />
+              )}
+            </>
+          )}
+        </div>
+
+        {!isDmnFile && (
+          <RunDock
+            processKey={diagram.process.id}
+            snapshot={run.snapshot}
+            error={run.error}
+            busy={run.busy}
+            isDirty={isDirty}
+            onRun={handleRun}
+            onDeployAndRun={handleDeployAndRun}
+            onAttach={(pid) => void run.attach(pid)}
+            onClear={run.clear}
+            onCompleteTask={(id, vars) => void run.completeTask(id, vars)}
+            onSendMessage={(name) => void run.sendMessage(name)}
+            onJobAction={(kind, id) => void run.jobAction(kind, id)}
+            onFocusNode={(id) => {
+              handleSelectElement(id, 'node');
+              handleFocusNode(id);
+            }}
+            nodeName={(id) => diagram.nodes.find((n) => n.id === id)?.name}
+            rankOf={activityRankOf}
+          />
+        )}
+        </div>
+
+        {/* Right Sidebar for Task Property Inspection & Editing */}
+        {isInspectorOpen && !isDmnFile && (
+        <PropertySidebar
+          diagram={diagram}
+          selectedElementId={selectedElementId}
+          selectedElementKind={selectedElementKind}
+          onSelectElement={handleSelectElement}
+          onFocusNode={handleFocusNode}
+          isEditMode={isEditMode}
+          onUpdateNode={handleUpdateNode}
+          onSaveXml={handleSaveXml}
+          onApplyNodeChanges={handleApplyNodeChanges}
+          onApplyFlowChanges={handleApplyFlowChanges}
+          onDeleteElement={handleDeleteElement}
+          onSetNodeBounds={handleSetNodeBounds}
+          onResetFlowRoute={handleResetFlowRoute}
+          projectProcesses={projectTargets}
+          onOpenProcess={handleOpenProcess}
+          projectDecisions={decisionTargets}
+          onOpenDecision={handleOpenDecision}
+        />
+        )}
+
+        {isMcpDialogOpen && <McpConnectDialog status={syncStatus} onClose={() => setIsMcpDialogOpen(false)} />}
+
+        {isAddNodeOpen && !isDmnFile && (
+          <AddNodeDialog
+            diagram={diagram}
+            xmlText={xmlText}
+            selectedNode={
+              selectedElementKind === 'node' ? diagram.nodes.find((n) => n.id === selectedElementId) ?? null : null
+            }
+            onAdd={handleAddNode}
+            onApplyPlan={handleApplyPlan}
+            onClose={() => setIsAddNodeOpen(false)}
+          />
+        )}
+
+        {/* Drag-and-Drop XML Overlay */}
+        {isDraggingFile && (
+          <div className="absolute inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-6 pointer-events-none">
+            <div className="bg-white border-2 border-dashed border-blue-500 rounded-xl p-8 text-center max-w-md shadow-xl">
+              <FileUp className="w-10 h-10 text-blue-600 mx-auto mb-3" />
+              <div className="text-base font-semibold text-slate-900">
+                Drop Flowable BPMN or DMN File
+              </div>
+              <p className="text-xs text-slate-500 mt-1 m-0">
+                Release a .bpmn, .bpmn20.xml, .xml or .dmn file to add it to the project.
+              </p>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

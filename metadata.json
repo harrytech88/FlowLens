@@ -1,0 +1,6 @@
+{
+  "name": "FlowLens BPMN 2.0 & Flowable XML Viewer",
+  "description": "Browser-native Flowable BPMN 2.0 XML diagram viewer and workflow inspector with pan-and-zoom canvas, task code rendering, notes annotations, and property sidebar.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
