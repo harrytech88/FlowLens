@@ -4,19 +4,28 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search, Trash2, X } from 'lucide-react';
 import { FLOWABLE_NODE_CATALOG, CatalogEntry } from '../data/flowableNodeCatalog';
+import { StoredNodeSnippet } from '../utils/snippetStore';
 
 export const PALETTE_MIME = 'application/x-flowlens-node';
+export const SNIPPET_MIME = 'application/x-flowlens-snippet';
 
 interface NodePaletteProps {
   isOpen: boolean;
+  snippets?: StoredNodeSnippet[];
+  onDeleteSnippet?: (id: string) => void;
   onClose: () => void;
 }
 
 const GROUPS = ['Events', 'Tasks', 'Gateways', 'Sub-processes', 'Artifacts'];
 
-export const NodePalette: React.FC<NodePaletteProps> = ({ isOpen, onClose }) => {
+export const NodePalette: React.FC<NodePaletteProps> = ({
+  isOpen,
+  snippets = [],
+  onDeleteSnippet,
+  onClose,
+}) => {
   const [query, setQuery] = useState('');
 
   const grouped = useMemo(() => {
@@ -38,6 +47,12 @@ export const NodePalette: React.FC<NodePaletteProps> = ({ isOpen, onClose }) => 
   const drag = (e: React.DragEvent, entry: CatalogEntry) => {
     e.dataTransfer.setData(PALETTE_MIME, entry.id);
     e.dataTransfer.setData('text/plain', entry.label);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const dragSnippet = (e: React.DragEvent, snippet: StoredNodeSnippet) => {
+    e.dataTransfer.setData(SNIPPET_MIME, snippet.id);
+    e.dataTransfer.setData('text/plain', snippet.name);
     e.dataTransfer.effectAllowed = 'copy';
   };
 
@@ -69,6 +84,42 @@ export const NodePalette: React.FC<NodePaletteProps> = ({ isOpen, onClose }) => 
         </div>
       </div>
       <div className="flex-1 overflow-y-auto p-2 space-y-3">
+        {snippets.length > 0 && (
+          <div>
+            <div className="px-1 pb-1 text-[9.5px] font-semibold uppercase tracking-wider text-violet-500">My snippets</div>
+            <div className="space-y-0.5">
+              {snippets.map((snippet) => (
+                <div
+                  key={snippet.id}
+                  draggable
+                  onDragStart={(e) => dragSnippet(e, snippet)}
+                  title={`${snippet.name} · ${snippet.element}`}
+                  className="group flex items-center gap-2 px-2 py-1.5 rounded-md border border-transparent hover:border-violet-200 hover:bg-violet-50/70 cursor-grab active:cursor-grabbing"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-violet-300 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-medium text-slate-700 truncate">{snippet.name}</span>
+                    <span className="block text-[9.5px] font-mono text-slate-400 truncate">{snippet.element}</span>
+                  </span>
+                  {onDeleteSnippet && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteSnippet(snippet.id);
+                      }}
+                      className="p-1 text-slate-300 hover:text-red-600 opacity-0 group-hover:opacity-100"
+                      title="Delete snippet"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {grouped.map(({ group, entries }) => (
           <div key={group}>
             <div className="px-1 pb-1 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">{group}</div>

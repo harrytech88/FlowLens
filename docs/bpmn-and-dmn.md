@@ -188,8 +188,13 @@ In BPMN edit mode:
 - open the **Node palette** and drag any Flowable element onto the canvas; if a
   node is selected and the drop is in the same container, the new node is connected
   from it
-- drag nodes to move them; nodes and sub-processes can be resized from the
+- shift/ctrl/cmd-click selects multiple nodes; dragging one selected node moves
+  the whole selection, with alignment guides against nearby nodes
+- drag a single node to move it; nodes and sub-processes can be resized from the
   bottom-right handle
+- save selected tasks/events/gateways/annotations as snippets (command palette →
+  **Save selected node as snippet**); drag saved snippets from the palette like
+  catalog nodes
 - select a connection to show source/target endpoint handles; drag an endpoint
   onto another node to reconnect the sequence flow
 - sequence-flow routes can be rearranged without changing process semantics:

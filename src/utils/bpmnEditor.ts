@@ -34,6 +34,14 @@ const DI_NS = 'http://www.omg.org/spec/DD/20100524/DI';
 const BPMNDI_NS = 'http://www.omg.org/spec/BPMN/20100524/DI';
 const EXT_PREFIXES = ['flowable', 'activiti', 'camunda'];
 
+export interface NodeSnippet {
+  name: string;
+  element: string;
+  xml: string;
+  width: number;
+  height: number;
+}
+
 export interface EventDefinitionChange {
   type: EventDefinitionKind;
   props: Record<string, string>;
@@ -671,6 +679,115 @@ function defaultSize(entry: CatalogEntry): { width: number; height: number } {
   }
 }
 
+const SNIPPET_ELEMENTS = new Set([
+  'startEvent',
+  'endEvent',
+  'intermediateCatchEvent',
+  'intermediateThrowEvent',
+  'userTask',
+  'serviceTask',
+  'scriptTask',
+  'businessRuleTask',
+  'sendTask',
+  'receiveTask',
+  'manualTask',
+  'task',
+  'callActivity',
+  'exclusiveGateway',
+  'parallelGateway',
+  'inclusiveGateway',
+  'eventBasedGateway',
+  'complexGateway',
+  'textAnnotation',
+]);
+
+/** Serialize one reusable node (single element, no container/boundary children) as a snippet. */
+export function createNodeSnippet(xml: string, nodeId: string, name: string): NodeSnippet | { error: string } {
+  const doc = parseDoc(xml);
+  if (!doc) return { error: 'Current XML is invalid' };
+  const el = findById(doc, nodeId);
+  if (!el) return { error: `No node "${nodeId}"` };
+  const element = getLocalName(el);
+  if (!SNIPPET_ELEMENTS.has(element)) {
+    return { error: 'Save a task, event (except boundary), gateway or annotation as a snippet.' };
+  }
+  const shape = shapeEl(doc, nodeId);
+  const bounds = readShapeBounds(doc).get(nodeId);
+  const fallback = defaultSize({
+    id: element,
+    element: element as any,
+    label: element,
+    group: 'Tasks',
+    defaultName: element,
+    description: '',
+  });
+  return {
+    name: name.trim() || el.getAttribute('name') || element,
+    element,
+    xml: serializeNode(el),
+    width: bounds?.width ?? fallback.width,
+    height: bounds?.height ?? fallback.height,
+  };
+}
+
+function serializeNode(el: Element): string {
+  const serializer = new XMLSerializer();
+  return serializer.serializeToString(el);
+}
+
+/** Insert a saved single-node snippet at a diagram position. */
+export function insertNodeSnippet(
+  xml: string,
+  snippet: NodeSnippet,
+  position: { x: number; y: number },
+  parentId?: string | null,
+  processId?: string | null
+): { xml: string; id: string } | { error: string } {
+  const doc = parseDoc(xml);
+  if (!doc) return { error: 'Current XML is invalid' };
+  const process = getProcess(doc, processId);
+  if (!process) return { error: 'No <process> element found' };
+
+  const temp = new DOMParser().parseFromString(snippet.xml, 'application/xml');
+  if (temp.getElementsByTagName('parsererror').length) return { error: 'Invalid snippet XML' };
+  const imported = doc.importNode(temp.documentElement, true) as Element;
+
+  const used = new Set(allElements(doc).map((e) => e.getAttribute('id')).filter(Boolean) as string[]);
+  const makeId = (base: string) => {
+    let n = 1;
+    while (used.has(`${base}_${n}`)) n++;
+    const id = `${base}_${n}`;
+    used.add(id);
+    return id;
+  };
+  const elements = [imported, ...Array.from(imported.getElementsByTagName('*'))];
+  const idMap = new Map<string, string>();
+  for (const el of elements) {
+    const old = el.getAttribute('id');
+    if (!old) continue;
+    const newId = makeId(old.replace(/[^A-Za-z0-9_]/g, '_'));
+    idMap.set(old, newId);
+    el.setAttribute('id', newId);
+  }
+  for (const el of elements) {
+    for (const attr of ['attachedToRef', 'sourceRef', 'targetRef', 'default']) {
+      const value = el.getAttribute(attr);
+      if (value && idMap.has(value)) el.setAttribute(attr, idMap.get(value)!);
+    }
+  }
+
+  const container =
+    (parentId && findById(doc, parentId)) || process;
+  container.appendChild(imported);
+  const newId = imported.getAttribute('id')!;
+  const extra: Record<string, string> = {};
+  if (['exclusiveGateway', 'inclusiveGateway', 'eventBasedGateway'].includes(getLocalName(imported))) {
+    extra.isMarkerVisible = 'true';
+  }
+  addShapeDi(doc, newId, { x: position.x, y: position.y, width: snippet.width, height: snippet.height }, extra);
+  return { xml: serialize(doc), id: newId };
+}
+
 export interface AddNodeOptions {
   name?: string;
   /** Existing node to connect from (sequence flow, or association for annotations). */
@@ -1022,6 +1139,28 @@ function rerouteEdges(doc: Document, moved: Set<string>, dx: number, dy: number)
       edge.appendChild(w);
     }
   }
+}
+
+/** Move several nodes by the same delta in one mutation (multi-selection drag). */
+export function moveNodesInXml(xml: string, ids: string[], dx: number, dy: number): string {
+  if (!ids.length || (!dx && !dy)) return xml;
+  const doc = parseDoc(xml);
+  if (!doc) return xml;
+  const moved = new Set<string>();
+  for (const id of ids) {
+    const set = movedSet(doc, id);
+    set.forEach((mid) => moved.add(mid));
+  }
+  if (!moved.size) return xml;
+  const shapes = readShapeBounds(doc);
+  for (const mid of moved) {
+    const b = shapes.get(mid);
+    const shape = shapeEl(doc, mid);
+    if (!b || !shape) continue;
+    writeBounds(shape, { ...b, x: b.x + dx, y: b.y + dy });
+  }
+  rerouteEdges(doc, moved, dx, dy);
+  return serialize(doc);
 }
 
 /**

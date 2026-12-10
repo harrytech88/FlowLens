@@ -6,9 +6,14 @@
 import { ParsedBpmnDiagram } from '../types/bpmn';
 import { computeOrthogonalWaypoints } from './bpmnParser';
 
-/** Live drag preview: shift a node (plus nested elements / boundary events) and re-route its flows. */
-export function previewMove(d: ParsedBpmnDiagram, id: string, dx: number, dy: number): ParsedBpmnDiagram {
-  const moved = new Set<string>([id]);
+/** Live drag preview: shift one or more nodes (plus nested elements / boundary events) and re-route flows. */
+export function previewMoveMany(
+  d: ParsedBpmnDiagram,
+  ids: string[],
+  dx: number,
+  dy: number
+): ParsedBpmnDiagram {
+  const moved = new Set<string>(ids);
   let changed = true;
   while (changed) {
     changed = false;
@@ -34,4 +39,9 @@ export function previewMove(d: ParsedBpmnDiagram, id: string, dx: number, dy: nu
     return s && t ? { ...f, waypoints: computeOrthogonalWaypoints(s.bounds, t.bounds) } : f;
   };
   return { ...d, nodes, sequenceFlows: d.sequenceFlows.map(reroute), associations: d.associations.map(reroute) };
+}
+
+/** Live drag preview for one node. */
+export function previewMove(d: ParsedBpmnDiagram, id: string, dx: number, dy: number): ParsedBpmnDiagram {
+  return previewMoveMany(d, [id], dx, dy);
 }

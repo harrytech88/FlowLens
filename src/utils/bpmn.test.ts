@@ -9,7 +9,10 @@ import { applyPlanToXml } from './applyPlan';
 import {
   addNodeToXml,
   createBlankProcessXml,
+  createNodeSnippet,
   findPlaceholderFlow,
+  insertNodeSnippet,
+  moveNodesInXml,
   reconnectSequenceFlow,
   setFlowWaypointsInXml,
   setNodeBoundsInXml,
@@ -166,5 +169,47 @@ describe('BPMN parser/editor', () => {
     const reconnected = parseBpmnXml(xml).sequenceFlows.find((f) => f.id === flow.id)!;
     expect(reconnected.targetRef).toBe('end');
     expect(reconnected.waypoints.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('moves multiple selected nodes in one mutation', () => {
+    let xml = createBlankProcessXml('demo', 'Demo');
+    const entry = getCatalogEntry('userTask')!;
+    const first = addNodeToXml(xml, entry, { name: 'One', connectFromId: 'start' });
+    if ('error' in first) throw new Error(first.error);
+    xml = first.xml;
+    const second = addNodeToXml(xml, entry, { name: 'Two', connectFromId: 'start' });
+    if ('error' in second) throw new Error(second.error);
+    xml = second.xml;
+    const before = parseBpmnXml(xml);
+    const a = before.nodes.find((n) => n.id === first.id)!;
+    const b = before.nodes.find((n) => n.id === second.id)!;
+    const moved = moveNodesInXml(xml, [first.id, second.id], 40, 30);
+    const after = parseBpmnXml(moved);
+    expect(after.nodes.find((n) => n.id === first.id)?.bounds).toMatchObject({
+      x: a.bounds.x + 40,
+      y: a.bounds.y + 30,
+    });
+    expect(after.nodes.find((n) => n.id === second.id)?.bounds).toMatchObject({
+      x: b.bounds.x + 40,
+      y: b.bounds.y + 30,
+    });
+  });
+
+  it('saves and inserts a node snippet at a position', () => {
+    let xml = createBlankProcessXml('demo', 'Demo');
+    const entry = getCatalogEntry('userTask')!;
+    const added = addNodeToXml(xml, entry, { name: 'Reusable task', connectFromId: 'start' });
+    if ('error' in added) throw new Error(added.error);
+    xml = added.xml;
+    const snippet = createNodeSnippet(xml, added.id, 'My task');
+    expect('error' in snippet).toBe(false);
+    if ('error' in snippet) return;
+    const inserted = insertNodeSnippet(xml, snippet, { x: 300, y: 300 });
+    expect('error' in inserted).toBe(false);
+    if ('error' in inserted) return;
+    const node = parseBpmnXml(inserted.xml).nodes.find((n) => n.id === inserted.id)!;
+    expect(node.name).toBe('Reusable task');
+    expect(node.bounds).toMatchObject({ x: 300, y: 300 });
+    expect(inserted.id).not.toBe(added.id);
   });
 });

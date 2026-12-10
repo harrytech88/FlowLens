@@ -14,8 +14,9 @@ MCP.
 - **Multi-file project**: BPMN and DMN files in one workspace with tabs, create/rename/delete.
 - **Undo/Redo + command palette**: project-level history with typing coalescing, `Ctrl/⌘ Z`, `Ctrl/⌘ Shift Z`, and `Ctrl/⌘ K` to jump to any file, process, decision, node or connection.
 - **BPMN editor**: pan/zoom canvas, drag-and-drop node palette, node move/resize,
-  property inspector, Flowable attributes, scripts, listeners, fields, forms, event
-  definitions, multi-instance and call-activity mappings.
+  multi-select move with alignment guides, reusable node snippets, property inspector,
+  Flowable attributes, scripts, listeners, fields, forms, event definitions,
+  multi-instance and call-activity mappings.
 - **Connection routing**: drag line segments or bend points, add/remove bends, reconnect
   source/target endpoints, auto-route.
 - **Cross-file subflows**: Call Activity references a process key in another BPMN file.

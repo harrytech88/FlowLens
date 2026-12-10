@@ -20,8 +20,9 @@ import {
   ParsedBpmnDiagram,
 } from '../types/bpmn';
 import { NodeRunStatus, RunOverlay } from '../hooks/useFlowableRun';
-import { previewMove } from '../utils/diagramMove';
-import { PALETTE_MIME } from './NodePalette';
+import { previewMoveMany } from '../utils/diagramMove';
+import { PALETTE_MIME, SNIPPET_MIME } from './NodePalette';
+import { computeAlignmentGuides, AlignmentGuides } from '../utils/alignment';
 import {
   insertWaypoint,
   moveWaypoint,
@@ -51,6 +52,8 @@ interface BpmnCanvasProps {
   /** Edit mode: nodes can be dragged; called with the new top-left position */
   isEditMode?: boolean;
   onMoveNode?: (id: string, x: number, y: number) => void;
+  /** Edit mode multi-selection move. */
+  onMoveNodes?: (ids: string[], dx: number, dy: number) => void;
   /** Edit mode: connection waypoints were dragged; called with the new route. */
   onChangeFlowWaypoints?: (flowId: string, waypoints: BpmnWaypoint[]) => void;
   /** Edit mode: rebuild the default orthogonal route for a connection. */
@@ -62,6 +65,12 @@ interface BpmnCanvasProps {
   /** Node palette drop: catalog id + diagram position + containing sub-process. */
   onDropPaletteNode?: (
     catalogId: string,
+    position: { x: number; y: number },
+    parentId: string | null
+  ) => void;
+  /** Saved snippet drop. */
+  onDropSnippet?: (
+    snippetId: string,
     position: { x: number; y: number },
     parentId: string | null
   ) => void;
@@ -269,17 +278,20 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
   selectedIds,
   isEditMode = false,
   onMoveNode,
+  onMoveNodes,
   onChangeFlowWaypoints,
   onResetFlowRoute,
   onOpenCallActivity,
   onOpenDmnTask,
   onDropPaletteNode,
+  onDropSnippet,
   onResizeNode,
   onReconnectFlow,
 }) => {
   // ---- node dragging (edit mode) ----
-  const [nodeDrag, setNodeDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
-  const nodeDragRef = useRef<{ id: string; sx: number; sy: number; moved: boolean } | null>(null);
+  const [nodeDrag, setNodeDrag] = useState<{ id: string; ids: string[]; dx: number; dy: number } | null>(null);
+  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides>({ vertical: [], horizontal: [] });
+  const nodeDragRef = useRef<{ id: string; ids: string[]; sx: number; sy: number; moved: boolean } | null>(null);
   const [nodeResize, setNodeResize] = useState<{ id: string; width: number; height: number } | null>(null);
   const nodeResizeRef = useRef<{
     id: string;
@@ -303,7 +315,7 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
   const [flowDrag, setFlowDrag] = useState<{ flowId: string; waypoints: BpmnWaypoint[] } | null>(null);
   const flowDragRef = useRef<FlowDragState | null>(null);
   const diagram = useMemo(() => {
-    let d = nodeDrag ? previewMove(diagramProp, nodeDrag.id, nodeDrag.dx, nodeDrag.dy) : diagramProp;
+    let d = nodeDrag ? previewMoveMany(diagramProp, nodeDrag.ids, nodeDrag.dx, nodeDrag.dy) : diagramProp;
     if (nodeResize) {
       d = {
         ...d,
@@ -449,7 +461,18 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
   const startNodeDrag = (e: React.MouseEvent, id: string) => {
     if (!isEditMode || e.button !== 0) return;
     e.stopPropagation();
-    nodeDragRef.current = { id, sx: e.clientX, sy: e.clientY, moved: false };
+    const nodeIds = new Set(diagram.nodes.map((n) => n.id));
+    const multi =
+      selectedIds && selectedIds.has(id)
+        ? Array.from(selectedIds).filter((x) => nodeIds.has(x))
+        : [];
+    nodeDragRef.current = {
+      id,
+      ids: multi.length > 1 ? multi : [id],
+      sx: e.clientX,
+      sy: e.clientY,
+      moved: false,
+    };
   };
 
   const handleNodeDoubleClick = (e: React.MouseEvent, node: BpmnNode) => {
@@ -550,7 +573,8 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
 
   const handlePaletteDrop = (e: React.DragEvent<HTMLDivElement>) => {
     const catalogId = e.dataTransfer.getData(PALETTE_MIME);
-    if (!catalogId || !onDropPaletteNode) return;
+    const snippetId = e.dataTransfer.getData(SNIPPET_MIME);
+    if ((!catalogId && !snippetId) || (!onDropPaletteNode && !onDropSnippet)) return;
     e.preventDefault();
     e.stopPropagation();
     const position = pointerToDiagram(e.clientX, e.clientY);
@@ -564,7 +588,8 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
           position.y <= n.bounds.y + n.bounds.height
       )
       .sort((a, b) => a.bounds.width * a.bounds.height - b.bounds.width * b.bounds.height);
-    onDropPaletteNode(catalogId, position, containers[0]?.id ?? null);
+    if (snippetId && onDropSnippet) onDropSnippet(snippetId, position, containers[0]?.id ?? null);
+    else if (catalogId && onDropPaletteNode) onDropPaletteNode(catalogId, position, containers[0]?.id ?? null);
   };
 
   const beginFlowDrag = (
@@ -679,7 +704,16 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
       nd.moved = true;
       didMoveRef.current = true;
       // snap to a 10px grid
-      setNodeDrag({ id: nd.id, dx: Math.round(rawX / 10) * 10, dy: Math.round(rawY / 10) * 10 });
+      const dx = Math.round(rawX / 10) * 10;
+      const dy = Math.round(rawY / 10) * 10;
+      setNodeDrag({ id: nd.id, ids: nd.ids, dx, dy });
+      const primary = diagramProp.nodes.find((n) => n.id === nd.id);
+      if (primary) {
+        const others = diagramProp.nodes.filter(
+          (n) => !nd.ids.includes(n.id) && n.type !== 'textAnnotation'
+        );
+        setAlignmentGuides(computeAlignmentGuides(primary.bounds, dx, dy, others.map((n) => n.bounds)));
+      }
       return;
     }
 
@@ -743,10 +777,21 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
     if (nd) {
       nodeDragRef.current = null;
       if (nodeDrag && nd.moved && (nodeDrag.dx || nodeDrag.dy)) {
-        const orig = diagramProp.nodes.find((n) => n.id === nd.id);
-        if (orig) onMoveNode?.(nd.id, orig.bounds.x + nodeDrag.dx, orig.bounds.y + nodeDrag.dy);
+        if (onMoveNodes) {
+          const ids = nd.ids.filter((id) => diagramProp.nodes.some((n) => n.id === id));
+          if (ids.length > 1) {
+            onMoveNodes(ids, nodeDrag.dx, nodeDrag.dy);
+          } else {
+            const orig = diagramProp.nodes.find((n) => n.id === nd.id);
+            if (orig) onMoveNode?.(nd.id, orig.bounds.x + nodeDrag.dx, orig.bounds.y + nodeDrag.dy);
+          }
+        } else {
+          const orig = diagramProp.nodes.find((n) => n.id === nd.id);
+          if (orig) onMoveNode?.(nd.id, orig.bounds.x + nodeDrag.dx, orig.bounds.y + nodeDrag.dy);
+        }
       }
       setNodeDrag(null);
+      setAlignmentGuides({ vertical: [], horizontal: [] });
       return;
     }
 
@@ -900,7 +945,7 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes(PALETTE_MIME)) {
+        if (e.dataTransfer.types.includes(PALETTE_MIME) || e.dataTransfer.types.includes(SNIPPET_MIME)) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
         }
@@ -1322,6 +1367,36 @@ export const BpmnCanvas: React.FC<BpmnCanvasProps> = ({
               </g>
             );
           })}
+
+          {/* Alignment guides while dragging */}
+          {isEditMode && (alignmentGuides.vertical.length > 0 || alignmentGuides.horizontal.length > 0) && (
+            <g style={{ pointerEvents: 'none' }}>
+              {alignmentGuides.vertical.map((x) => (
+                <line
+                  key={`v-${x}`}
+                  x1={x}
+                  y1={diagram.canvasBounds.minY}
+                  x2={x}
+                  y2={diagram.canvasBounds.maxY}
+                  stroke="#F59E0B"
+                  strokeWidth={1 / transform.scale}
+                  strokeDasharray={`${4 / transform.scale} ${4 / transform.scale}`}
+                />
+              ))}
+              {alignmentGuides.horizontal.map((y) => (
+                <line
+                  key={`h-${y}`}
+                  x1={diagram.canvasBounds.minX}
+                  y1={y}
+                  x2={diagram.canvasBounds.maxX}
+                  y2={y}
+                  stroke="#F59E0B"
+                  strokeWidth={1 / transform.scale}
+                  strokeDasharray={`${4 / transform.scale} ${4 / transform.scale}`}
+                />
+              ))}
+            </g>
+          )}
 
           {/* Endpoint reconnect preview */}
           {flowEndpointDrag && (

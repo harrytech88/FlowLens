@@ -56,7 +56,10 @@ import {
   addNodeToXml,
   applyNodeChanges,
   createBlankProcessXml,
+  createNodeSnippet,
   deleteElementFromXml,
+  insertNodeSnippet,
+  moveNodesInXml,
   reconnectSequenceFlow,
   resetFlowWaypointsInXml,
   setFlowWaypointsInXml,
@@ -75,7 +78,7 @@ import { DeployDialog } from './components/DeployDialog';
 import { DeployHistoryDialog } from './components/DeployHistoryDialog';
 import { ProjectGraphDialog } from './components/ProjectGraphDialog';
 import { RunExplorerDialog } from './components/RunExplorerDialog';
-import { NodePalette, PALETTE_MIME } from './components/NodePalette';
+import { NodePalette, PALETTE_MIME, SNIPPET_MIME } from './components/NodePalette';
 import { useProjectHistory } from './hooks/useProjectHistory';
 import { XmlSourceDrawer } from './components/XmlSourceDrawer';
 import { SAMPLE_WORKFLOWS } from './data/sampleWorkflows';
@@ -117,6 +120,12 @@ import {
   loadDeployHistory,
   recordDeploySnapshot,
 } from './utils/deployHistory';
+import {
+  StoredNodeSnippet,
+  addNodeSnippet,
+  loadNodeSnippets,
+  removeNodeSnippet,
+} from './utils/snippetStore';
 
 export default function App() {
   // A project is a set of BPMN files; each file may contain one or more process definitions.
@@ -192,6 +201,7 @@ export default function App() {
   const [isFlowableOpen, setIsFlowableOpen] = useState<boolean>(false);
   const [deployedFiles, setDeployedFiles] = useState<Record<string, string> | null>(null);
   const [deployHistory, setDeployHistory] = useState<DeploySnapshot[]>(() => loadDeployHistory());
+  const [nodeSnippets, setNodeSnippets] = useState<StoredNodeSnippet[]>(() => loadNodeSnippets());
   const [isDeployHistoryOpen, setIsDeployHistoryOpen] = useState(false);
   const [pendingDeploy, setPendingDeploy] = useState<PendingDeploy | null>(null);
   const [isGraphOpen, setIsGraphOpen] = useState(false);
@@ -551,6 +561,13 @@ export default function App() {
     [diagram.nodes, handleSetNodeBounds]
   );
 
+  const handleMoveNodes = useCallback(
+    (ids: string[], dx: number, dy: number) => {
+      setXmlText((prev) => moveNodesInXml(prev, ids, dx, dy));
+    },
+    [setXmlText]
+  );
+
   const handleResizeNode = useCallback(
     (id: string, width: number, height: number) => {
       const n = diagram.nodes.find((nd) => nd.id === id);
@@ -628,6 +645,48 @@ export default function App() {
     },
     [xmlText, selectedElementId, selectedElementKind, diagram.nodes, activeProcessId, setXmlText, showNotice]
   );
+
+  const handleSaveSnippet = useCallback(() => {
+    if (selectedElementKind !== 'node' || !selectedElementId) {
+      showNotice('Select a task, event, gateway or annotation first');
+      return;
+    }
+    const node = diagram.nodes.find((n) => n.id === selectedElementId);
+    if (!node) return;
+    const name = window.prompt('Snippet name', node.name || node.id);
+    if (name === null) return;
+    const snippet = createNodeSnippet(xmlText, selectedElementId, name);
+    if ('error' in snippet) {
+      showNotice(snippet.error);
+      return;
+    }
+    setNodeSnippets((prev) => addNodeSnippet(prev, snippet));
+    showNotice(`Saved snippet "${snippet.name}"`);
+    setIsNodePaletteOpen(true);
+  }, [selectedElementKind, selectedElementId, diagram.nodes, xmlText, showNotice]);
+
+  const handleDropSnippet = useCallback(
+    (snippetId: string, position: { x: number; y: number }, parentId: string | null) => {
+      const snippet = nodeSnippets.find((s) => s.id === snippetId);
+      if (!snippet) return;
+      const result = insertNodeSnippet(xmlText, snippet, position, parentId, activeProcessId);
+      if ('error' in result) {
+        showNotice(result.error);
+        return;
+      }
+      setXmlText(result.xml);
+      setSelectedElementId(result.id);
+      setSelectedElementKind('node');
+      setFocusRequestNodeId(result.id);
+      setMultiIds([]);
+      showNotice(`Inserted snippet "${snippet.name}"`);
+    },
+    [nodeSnippets, xmlText, activeProcessId, setXmlText, showNotice]
+  );
+
+  const handleDeleteSnippet = useCallback((id: string) => {
+    setNodeSnippets((prev) => removeNodeSnippet(prev, id));
+  }, []);
 
   const handleApplyPlan = useCallback(
     (plan: NodePlan, parentId: string | null): string | null => {
@@ -1087,6 +1146,16 @@ export default function App() {
         run: redo,
       });
     }
+    if (selectedElementKind === 'node' && selectedElementId) {
+      items.push({
+        id: 'action:save-snippet',
+        kind: 'action',
+        label: 'Save selected node as snippet',
+        detail: 'Reuse it from the node palette',
+        keywords: 'snippet template save reuse node',
+        run: handleSaveSnippet,
+      });
+    }
 
     for (const file of files) {
       items.push({
@@ -1177,13 +1246,16 @@ export default function App() {
     handleOpenDecision,
     handleOpenNodeTarget,
     handleExportBundle,
+    handleSaveSnippet,
+    selectedElementId,
+    selectedElementKind,
   ]);
 
   return (
     <div
       className="w-screen h-screen flex flex-col bg-[#F8FAFC] text-slate-900 overflow-hidden"
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes(PALETTE_MIME)) return;
+        if (e.dataTransfer.types.includes(PALETTE_MIME) || e.dataTransfer.types.includes(SNIPPET_MIME)) return;
         e.preventDefault();
         setIsDraggingFile(true);
       }}
@@ -1193,7 +1265,7 @@ export default function App() {
         }
       }}
       onDrop={(e) => {
-        if (e.dataTransfer.types.includes(PALETTE_MIME)) return;
+        if (e.dataTransfer.types.includes(PALETTE_MIME) || e.dataTransfer.types.includes(SNIPPET_MIME)) return;
         e.preventDefault();
         setIsDraggingFile(false);
         const file = e.dataTransfer.files?.[0];
@@ -1520,7 +1592,12 @@ export default function App() {
             />
           ) : (
             <>
-              <NodePalette isOpen={isEditMode && isNodePaletteOpen} onClose={() => setIsNodePaletteOpen(false)} />
+              <NodePalette
+                isOpen={isEditMode && isNodePaletteOpen}
+                snippets={nodeSnippets}
+                onDeleteSnippet={handleDeleteSnippet}
+                onClose={() => setIsNodePaletteOpen(false)}
+              />
 
               <BpmnCanvas
                 diagram={diagram}
@@ -1537,11 +1614,13 @@ export default function App() {
                 selectedIds={multiIdSet}
                 isEditMode={isEditMode}
                 onMoveNode={handleMoveNode}
+                onMoveNodes={handleMoveNodes}
                 onChangeFlowWaypoints={handleChangeFlowWaypoints}
                 onResetFlowRoute={handleResetFlowRoute}
                 onOpenCallActivity={handleOpenCallActivity}
                 onOpenDmnTask={handleOpenDmnTask}
                 onDropPaletteNode={handleDropPaletteNode}
+                onDropSnippet={handleDropSnippet}
                 onResizeNode={handleResizeNode}
                 onReconnectFlow={handleReconnectFlow}
               />

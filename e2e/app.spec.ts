@@ -45,6 +45,20 @@ test('drags a node from the palette onto the canvas', async ({ page }) => {
   await expect(page.getByText('Added User Task')).toBeVisible();
 });
 
+test('saves a selected node as a reusable snippet', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByText('Senior Underwriter Review', { exact: true }).first().click();
+
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder(/Search files, processes/).fill('Save selected node as snippet');
+  page.once('dialog', (dialog) => void dialog.accept('E2E task snippet'));
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByText('My snippets')).toBeVisible();
+  await expect(page.getByText('E2E task snippet', { exact: true })).toBeVisible();
+});
+
 test('opens the form designer and validates a preview', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
