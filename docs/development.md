@@ -22,6 +22,9 @@ npm install
 | `bun run build` / `npm run build` | Production build |
 | `bun run preview` / `npm run preview` | Preview the production build |
 | `bun run lint` / `npm run lint` | TypeScript check (`tsc --noEmit`) |
+| `bun run test` / `npm run test` | Vitest unit/round-trip tests |
+| `bun run test:watch` / `npm run test:watch` | Vitest watch mode |
+| `bun run test:e2e` / `npm run test:e2e` | Playwright smoke tests |
 | `bun run mcp` / `npm run mcp` | Standalone MCP server |
 | `bun run mcp:stdio` / `npm run mcp:stdio` | Stdio MCP bridge |
 
@@ -29,8 +32,15 @@ Useful checks before committing:
 
 ```bash
 npx tsc --noEmit
+npm run test
 npm run build
+npx playwright install chromium   # first local E2E run
+npm run test:e2e
 ```
+
+CI runs the same sequence in `.github/workflows/ci.yml` on pushes to `main` and
+pull requests. Install Playwright browsers on the CI runner with
+`npx playwright install --with-deps chromium`.
 
 ## Environment
 
@@ -77,6 +87,10 @@ mcp/
   tools.ts                 34 MCP tools
   dom.ts                   jsdom DOMParser/XMLSerializer shim
 docs/                      project documentation
+e2e/                       Playwright smoke tests
+.github/workflows/         CI pipeline
+vitest.config.ts           unit test config
+playwright.config.ts       E2E config
 ```
 
 ## Development conventions

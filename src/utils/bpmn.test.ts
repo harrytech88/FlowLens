@@ -1,0 +1,135 @@
+/**
+ * Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau)
+ * SPDX-License-Identifier: MIT
+ */
+
+import { describe, expect, it } from 'vitest';
+import { getCatalogEntry } from '../data/flowableNodeCatalog';
+import { applyPlanToXml } from './applyPlan';
+import {
+  addNodeToXml,
+  createBlankProcessXml,
+  findPlaceholderFlow,
+  setFlowWaypointsInXml,
+  updateProcessMeta,
+} from './bpmnEditor';
+import { parseBpmnXml } from './bpmnParser';
+
+const multiProcessXml = `<?xml version="1.0"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:omgdc="http://www.omg.org/spec/DD/20100524/DC" xmlns:omgdi="http://www.omg.org/spec/DD/20100524/DI">
+  <process id="procA" name="A" isExecutable="true">
+    <startEvent id="aStart"/><sequenceFlow id="aFlow" sourceRef="aStart" targetRef="aEnd"/><endEvent id="aEnd"/>
+  </process>
+  <process id="procB" name="B" isExecutable="true">
+    <startEvent id="bStart"/><sequenceFlow id="bFlow" sourceRef="bStart" targetRef="bEnd"/><endEvent id="bEnd"/>
+  </process>
+  <bpmndi:BPMNDiagram id="d">
+    <bpmndi:BPMNPlane id="pA" bpmnElement="procA">
+      <bpmndi:BPMNShape id="sA1" bpmnElement="aStart"><omgdc:Bounds x="10" y="10" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sA2" bpmnElement="aEnd"><omgdc:Bounds x="200" y="10" width="36" height="36"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+    <bpmndi:BPMNPlane id="pB" bpmnElement="procB">
+      <bpmndi:BPMNShape id="sB1" bpmnElement="bStart"><omgdc:Bounds x="410" y="10" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="sB2" bpmnElement="bEnd"><omgdc:Bounds x="600" y="10" width="36" height="36"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>`;
+
+describe('BPMN parser/editor', () => {
+  it('detects the blank start → end placeholder', () => {
+    const xml = createBlankProcessXml('demo', 'Demo');
+    expect(findPlaceholderFlow(xml)).toEqual({ flowId: 'flow_1', startId: 'start', endId: 'end' });
+  });
+
+  it('removes the placeholder when the first node is connected from start', () => {
+    const entry = getCatalogEntry('serviceTask-http');
+    expect(entry).toBeTruthy();
+    const result = addNodeToXml(createBlankProcessXml('demo', 'Demo'), entry!, {
+      name: 'Call API',
+      connectFromId: 'start',
+    });
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    expect(findPlaceholderFlow(result.xml)).toBeNull();
+    const diagram = parseBpmnXml(result.xml);
+    expect(diagram.nodes.map((n) => n.id)).toContain(result.id);
+    expect(diagram.sequenceFlows).toHaveLength(1);
+    expect(diagram.sequenceFlows[0]).toMatchObject({ sourceRef: 'start', targetRef: result.id });
+  });
+
+  it('applies a plan without leaving a direct start → end bypass', () => {
+    const result = applyPlanToXml(
+      createBlankProcessXml('demo', 'Demo'),
+      {
+        nodes: [
+          { ref: 'a', catalogId: 'userTask', name: 'Approve' },
+          { ref: 'b', catalogId: 'scriptTask', name: 'Finish' },
+        ],
+        connections: [
+          { from: 'start', to: 'a' },
+          { from: 'a', to: 'b' },
+          { from: 'b', to: 'end' },
+        ],
+      },
+      {}
+    );
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    expect(findPlaceholderFlow(result.xml)).toBeNull();
+    const diagram = parseBpmnXml(result.xml);
+    expect(diagram.sequenceFlows).toHaveLength(3);
+    expect(diagram.nodes).toHaveLength(4);
+  });
+
+  it('round-trips custom sequence-flow waypoints', () => {
+    let xml = createBlankProcessXml('demo', 'Demo');
+    xml = setFlowWaypointsInXml(xml, 'flow_1', [
+      { x: 136, y: 200 },
+      { x: 190, y: 160 },
+      { x: 230, y: 160 },
+      { x: 260, y: 200 },
+    ]);
+    const flow = parseBpmnXml(xml).sequenceFlows.find((f) => f.id === 'flow_1');
+    expect(flow?.waypoints).toEqual([
+      { x: 136, y: 200 },
+      { x: 190, y: 160 },
+      { x: 230, y: 160 },
+      { x: 260, y: 200 },
+    ]);
+  });
+
+  it('parses multiple processes and their DI planes independently', () => {
+    const a = parseBpmnXml(multiProcessXml);
+    expect(a.process.id).toBe('procA');
+    expect(a.nodes.map((n) => n.id)).toEqual(['aStart', 'aEnd']);
+    expect(a.nodes.map((n) => n.bounds.x)).toEqual([10, 200]);
+
+    const b = parseBpmnXml(multiProcessXml, 'procB');
+    expect(b.process.id).toBe('procB');
+    expect(b.nodes.map((n) => n.id)).toEqual(['bStart', 'bEnd']);
+    expect(b.nodes.map((n) => n.bounds.x)).toEqual([410, 600]);
+    expect(b.sequenceFlows.map((f) => f.id)).toEqual(['bFlow']);
+  });
+
+  it('adds nodes to the selected process in a multi-process file', () => {
+    const entry = getCatalogEntry('userTask');
+    expect(entry).toBeTruthy();
+    const result = addNodeToXml(multiProcessXml, entry!, {
+      name: 'B task',
+      connectFromId: 'bStart',
+      processId: 'procB',
+    });
+    expect('error' in result).toBe(false);
+    if ('error' in result) return;
+    const b = parseBpmnXml(result.xml, 'procB');
+    expect(b.nodes.some((n) => n.id === result.id)).toBe(true);
+    const a = parseBpmnXml(result.xml, 'procA');
+    expect(a.nodes.some((n) => n.id === result.id)).toBe(false);
+  });
+
+  it('renames the process and its DI plane', () => {
+    const xml = updateProcessMeta(multiProcessXml, { id: 'procBRenamed' }, 'procB');
+    expect(xml).toContain('id="procBRenamed"');
+    expect(xml).toContain('bpmnElement="procBRenamed"');
+  });
+});

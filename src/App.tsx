@@ -8,13 +8,16 @@ import {
   AlertTriangle,
   Check,
   Code,
+  Command,
   Download,
   Eye,
   FilePlus2,
   FileUp,
   PencilLine,
   PlusSquare,
+  Redo2,
   Search,
+  Undo2,
   ChevronDown,
   PanelRight,
   Plug,
@@ -60,6 +63,8 @@ import { BpmnCanvas } from './components/BpmnCanvas';
 import { PropertySidebar } from './components/PropertySidebar';
 import { ProjectFilesBar } from './components/ProjectFilesBar';
 import { DmnDecisionTable } from './components/DmnDecisionTable';
+import { CommandPalette, PaletteItem } from './components/CommandPalette';
+import { useProjectHistory } from './hooks/useProjectHistory';
 import { XmlSourceDrawer } from './components/XmlSourceDrawer';
 import { SAMPLE_WORKFLOWS } from './data/sampleWorkflows';
 import { BpmnBounds, BpmnWaypoint, DmnDecisionTable as DmnTableModel, DmnDocument, ParsedBpmnDiagram, ProjectFile } from './types/bpmn';
@@ -141,6 +146,7 @@ export default function App() {
   const [isXmlDrawerOpen, setIsXmlDrawerOpen] = useState<boolean>(false);
   const [isInspectorOpen, setIsInspectorOpen] = useState<boolean>(true);
   const [isFileMenuOpen, setIsFileMenuOpen] = useState<boolean>(false);
+  const [isPaletteOpen, setIsPaletteOpen] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
 
@@ -218,6 +224,12 @@ export default function App() {
 
   const projectTargets = useMemo(() => projectProcesses(files), [files]);
   const decisionTargets = useMemo(() => projectDecisions(files), [files]);
+  const { undo, redo, canUndo, canRedo } = useProjectHistory(
+    files,
+    activeFileName,
+    setFiles,
+    setActiveFileName
+  );
 
   /** Add a new BPMN file or replace the XML of an existing one. */
   const upsertFile = useCallback(
@@ -423,6 +435,20 @@ export default function App() {
       else showNotice(`No decision with key "${decisionKey}" exists in this project`);
     },
     [decisionTargets, handleOpenDecision, showNotice]
+  );
+
+  const handleOpenNodeTarget = useCallback(
+    (targetFile: string, processId: string, elementId: string, kind: 'node' | 'flow', focusId: string) => {
+      if (!files.some((f) => f.name === targetFile)) return;
+      setActiveFileName(targetFile);
+      setRequestedProcessId(processId);
+      setRequestedDecisionId(null);
+      setMultiIds([]);
+      setSelectedElementId(elementId);
+      setSelectedElementKind(kind);
+      setFocusRequestNodeId(focusId);
+    },
+    [files]
   );
 
   const handleUpdateNode = useCallback((nodeId: string, updates: NodeEditPayload) => {
@@ -699,6 +725,203 @@ export default function App() {
     setFocusRequestNodeId(null);
   }, []);
 
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsPaletteOpen((open) => !open);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if (e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [undo, redo]);
+
+  const paletteItems = useMemo<PaletteItem[]>(() => {
+    const items: PaletteItem[] = [];
+
+    items.push(
+      {
+        id: 'action:new-bpmn',
+        kind: 'action',
+        label: 'New BPMN flow',
+        detail: 'Create a new process file',
+        keywords: 'create add process bpmn file',
+        run: handleCreateFile,
+      },
+      {
+        id: 'action:new-dmn',
+        kind: 'action',
+        label: 'New DMN decision table',
+        detail: 'Create a new .dmn file',
+        keywords: 'create add decision dmn table file',
+        run: handleCreateDmnFile,
+      },
+      {
+        id: 'action:toggle-mode',
+        kind: 'action',
+        label: isEditMode ? 'Switch to View mode' : 'Switch to Edit mode',
+        detail: 'Toggle BPMN editing',
+        keywords: 'view edit mode toggle',
+        run: () => setIsEditMode((v) => !v),
+      },
+      {
+        id: 'action:xml',
+        kind: 'action',
+        label: 'Open XML source',
+        detail: 'Inspect or edit the active file XML',
+        keywords: 'xml source drawer raw',
+        run: () => setIsXmlDrawerOpen(true),
+      },
+      {
+        id: 'action:flowable',
+        kind: 'action',
+        label: 'Open Flowable panel',
+        detail: 'Definitions, deployments and credentials',
+        keywords: 'flowable server deploy panel',
+        run: () => setIsFlowableOpen(true),
+      },
+      {
+        id: 'action:mcp',
+        kind: 'action',
+        label: 'Connect AI agent (MCP)',
+        detail: 'Show MCP setup snippets',
+        keywords: 'mcp agent claude codex cursor',
+        run: () => setIsMcpDialogOpen(true),
+      }
+    );
+
+    if (canUndo) {
+      items.push({
+        id: 'action:undo',
+        kind: 'action',
+        label: 'Undo last change',
+        detail: 'Ctrl/⌘ Z',
+        keywords: 'undo history',
+        run: undo,
+      });
+    }
+    if (canRedo) {
+      items.push({
+        id: 'action:redo',
+        kind: 'action',
+        label: 'Redo change',
+        detail: 'Ctrl/⌘ Shift Z',
+        keywords: 'redo history',
+        run: redo,
+      });
+    }
+
+    for (const file of files) {
+      items.push({
+        id: `file:${file.name}`,
+        kind: 'file',
+        label: file.name,
+        detail: file.kind === 'dmn' ? 'DMN file' : 'BPMN file',
+        keywords: `${file.name} ${file.kind}`,
+        run: () => handleSelectFile(file.name),
+      });
+
+      if (file.kind === 'dmn') {
+        try {
+          for (const decision of parseDmnXml(file.xml).decisions) {
+            items.push({
+              id: `decision:${file.name}:${decision.id}`,
+              kind: 'decision',
+              label: decision.name,
+              detail: `${decision.id} · ${file.name}`,
+              keywords: `${decision.id} decision dmn ${file.name} ${decision.table.hitPolicy}`,
+              run: () => handleOpenDecision(file.name, decision.id),
+            });
+          }
+        } catch {
+          /* invalid XML is reported elsewhere */
+        }
+        continue;
+      }
+
+      for (const process of listProcesses(file.xml)) {
+        items.push({
+          id: `process:${file.name}:${process.id}`,
+          kind: 'process',
+          label: process.name,
+          detail: `${process.id} · ${file.name}`,
+          keywords: `${process.id} process bpmn ${file.name}`,
+          run: () => handleOpenProcess(file.name, process.id),
+        });
+        try {
+          const diagram = parseBpmnXml(file.xml, process.id);
+          for (const node of diagram.nodes) {
+            if (node.type === 'textAnnotation') continue;
+            items.push({
+              id: `node:${file.name}:${process.id}:${node.id}`,
+              kind: 'node',
+              label: node.name || node.id,
+              detail: `${node.type} · ${node.id} · ${file.name}`,
+              keywords: `${node.id} ${node.type} ${node.name} ${process.id} ${file.name}`,
+              run: () => handleOpenNodeTarget(file.name, process.id, node.id, 'node', node.id),
+            });
+          }
+          for (const flow of diagram.sequenceFlows) {
+            const label = flow.name || `${flow.sourceRef} → ${flow.targetRef}`;
+            items.push({
+              id: `flow:${file.name}:${process.id}:${flow.id}`,
+              kind: 'flow',
+              label,
+              detail: `${flow.id} · ${file.name}`,
+              keywords: `${flow.id} flow connection ${flow.sourceRef} ${flow.targetRef} ${file.name}`,
+              run: () =>
+                handleOpenNodeTarget(
+                  file.name,
+                  process.id,
+                  flow.id,
+                  'flow',
+                  flow.sourceRef || flow.targetRef
+                ),
+            });
+          }
+        } catch {
+          /* invalid XML is reported elsewhere */
+        }
+      }
+    }
+
+    return items;
+  }, [
+    files,
+    isEditMode,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
+    handleCreateFile,
+    handleCreateDmnFile,
+    handleSelectFile,
+    handleOpenProcess,
+    handleOpenDecision,
+    handleOpenNodeTarget,
+  ]);
+
   return (
     <div
       className="w-screen h-screen flex flex-col bg-[#F8FAFC] text-slate-900 overflow-hidden"
@@ -773,6 +996,19 @@ export default function App() {
             )}
           </div>
 
+          <button
+            type="button"
+            onClick={() => setIsPaletteOpen(true)}
+            title="Command palette (Ctrl/⌘ K)"
+            className="hidden md:flex items-center gap-1.5 h-8 px-2.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/70 border border-transparent rounded-lg transition-colors"
+          >
+            <Command className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Jump to…</span>
+            <kbd className="hidden lg:inline px-1 py-0.5 text-[9.5px] font-mono text-slate-400 bg-white border border-slate-200 rounded">
+              ⌘K
+            </kbd>
+          </button>
+
           {/* View / Edit */}
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg border border-slate-200/80">
             <button
@@ -794,6 +1030,27 @@ export default function App() {
             >
               <PencilLine className="w-3.5 h-3.5" />
               <span>Edit</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={undo}
+              disabled={!canUndo}
+              title="Undo (Ctrl/⌘ Z)"
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={redo}
+              disabled={!canRedo}
+              title="Redo (Ctrl/⌘ Shift Z)"
+              className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-slate-500"
+            >
+              <Redo2 className="w-4 h-4" />
             </button>
           </div>
 
@@ -1078,6 +1335,12 @@ export default function App() {
         )}
 
         {isMcpDialogOpen && <McpConnectDialog status={syncStatus} onClose={() => setIsMcpDialogOpen(false)} />}
+
+        <CommandPalette
+          isOpen={isPaletteOpen}
+          items={paletteItems}
+          onClose={() => setIsPaletteOpen(false)}
+        />
 
         {isAddNodeOpen && !isDmnFile && (
           <AddNodeDialog

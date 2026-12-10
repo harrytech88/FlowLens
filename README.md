@@ -12,6 +12,7 @@ MCP.
 ## Highlights
 
 - **Multi-file project**: BPMN and DMN files in one workspace with tabs, create/rename/delete.
+- **Undo/Redo + command palette**: project-level history with typing coalescing, `Ctrl/⌘ Z`, `Ctrl/⌘ Shift Z`, and `Ctrl/⌘ K` to jump to any file, process, decision, node or connection.
 - **BPMN editor**: pan/zoom canvas, node dragging, property inspector, Flowable attributes,
   scripts, listeners, fields, forms, event definitions, multi-instance and call-activity mappings.
 - **Connection routing**: drag line segments or bend points, add/remove bends, auto-route.
@@ -188,8 +189,13 @@ vite.config.ts        Vite, Flowable proxy, LLM proxy, MCP launcher
 | `bun run build` / `npm run build` | Production build |
 | `bun run preview` / `npm run preview` | Preview build |
 | `bun run lint` / `npm run lint` | `tsc --noEmit` |
+| `bun run test` / `npm run test` | Vitest unit/round-trip tests |
+| `bun run test:e2e` / `npm run test:e2e` | Playwright smoke tests |
 | `bun run mcp` / `npm run mcp` | Standalone MCP server |
 | `bun run mcp:stdio` / `npm run mcp:stdio` | Stdio MCP bridge |
+
+CI (`.github/workflows/ci.yml`) runs type check, Vitest, production build and Playwright
+on pushes to `main` and pull requests.
 
 ## License
 

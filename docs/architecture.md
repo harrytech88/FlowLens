@@ -50,6 +50,8 @@ project and lets agents edit it; changes are pushed back to the browser over SSE
 | DMN view | `src/components/DmnDecisionTable.tsx` | Decision-table grid editor |
 | Inspector | `src/components/PropertySidebar.tsx`, `NodePropertyEditor.tsx` | BPMN node/flow properties, Call Activity and DMN task resolvers |
 | Files bar | `src/components/ProjectFilesBar.tsx` | Multi-file tabs, create/rename/delete, process/decision selectors |
+| Command palette | `src/components/CommandPalette.tsx` | Global search and quick actions (`Ctrl/⌘ K`) |
+| Undo/redo | `src/hooks/useProjectHistory.ts` | Project snapshots, typing coalescing, keyboard history |
 | Sync | `src/sync/useProjectSync.ts` | Browser ↔ MCP project and selection sync |
 | MCP | `mcp/server.ts`, `mcp/store.ts`, `mcp/tools.ts`, `mcp/stdio.ts` | MCP tools, HTTP/stdio transports, persistence |
 | MCP browser shim | `mcp/dom.ts` | DOMParser/XMLSerializer via jsdom in Node |
