@@ -105,4 +105,4 @@ standalone process instances.
 
 ## License
 
-MIT. Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau).
+MIT. Copyright (c) 2026 Dau Ngoc Hoang (Harry Dau).

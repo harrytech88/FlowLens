@@ -101,7 +101,7 @@ Every first-party source file starts with:
 
 ```ts
 /**
- * Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau)
+ * Copyright (c) 2026 Dau Ngoc Hoang (Harry Dau)
  * SPDX-License-Identifier: MIT
  */
 ```
@@ -163,4 +163,4 @@ the matching parser.
 
 ## License
 
-MIT. Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau).
+MIT. Copyright (c) 2026 Dau Ngoc Hoang (Harry Dau).

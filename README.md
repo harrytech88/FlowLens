@@ -201,6 +201,6 @@ on pushes to `main` and pull requests.
 
 MIT License.
 
-Copyright (c) 2026 (2) Dau Ngoc Hoang (Harry Dau).
+Copyright (c) 2026 Dau Ngoc Hoang (Harry Dau).
 
 See [LICENSE](LICENSE).
