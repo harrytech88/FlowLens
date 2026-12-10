@@ -23,6 +23,35 @@ test('loads the app and creates a DMN decision table from the command palette', 
   await expect(page.locator('table')).toBeVisible();
   await expect(page.locator('table thead')).toContainText('Inputs');
   await expect(page.locator('table thead')).toContainText('Outputs');
+
+  await page.getByRole('button', { name: 'Test', exact: true }).click();
+  await expect(page.getByText('Test decision table')).toBeVisible();
+  await page.getByRole('button', { name: 'Evaluate' }).click();
+  await expect(page.getByText(/No rule matched/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).first().click();
+});
+
+test('opens the form designer and validates a preview', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByText('Senior Underwriter Review', { exact: true }).first().click();
+  await page.waitForTimeout(500);
+
+  await page.getByRole('button', { name: 'Designer' }).click();
+  await expect(page.getByText('Form designer')).toBeVisible();
+  await page.getByRole('button', { name: /Preview/ }).click();
+
+  const dialog = page.locator('.fixed.inset-0').last();
+  await dialog.locator('input[type="number"]').fill('100000');
+  const textFields = dialog.locator('input:not([type="number"]):not([type="checkbox"])');
+  if (await textFields.count()) {
+    await textFields.nth(0).fill('APPROVED');
+    if ((await textFields.count()) > 1) await textFields.nth(1).fill('Standard terms');
+  }
+
+  await page.getByRole('button', { name: 'Validate form' }).click();
+  await expect(dialog.locator('pre')).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
 });
 
 test('opens the dependency graph, reviews a deployment and exports a bundle', async ({ page }) => {
@@ -34,6 +63,12 @@ test('opens the dependency graph, reviews a deployment and exports a bundle', as
   await page.keyboard.press('Enter');
   await expect(page.getByText('Project dependency graph')).toBeVisible();
   await page.getByRole('button', { name: 'Close' }).click();
+
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder(/Search files, processes/).fill('Flowable instances');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Flowable instances' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).first().click();
 
   const bpmnTab = page.locator('button:has-text("loan-underwriting.bpmn20.xml")').first();
   if (await bpmnTab.count()) await bpmnTab.click();

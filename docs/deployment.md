@@ -108,6 +108,14 @@ git-ignored by default. The active XML is mirrored to
 
 ## Runtime operations
 
+From **Flowable instances** (RunDock → Instances or the command palette):
+
+- search running/historic instances by process key and business key
+- attach an instance to the RunDock
+- suspend/activate running instances
+- delete runtime or historic instances
+- open child process instances from the trace
+
 From the RunDock or MCP:
 
 - deploy and start the active BPMN process

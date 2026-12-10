@@ -4,8 +4,12 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Table2 } from 'lucide-react';
+import { FlaskConical, Plus, Trash2, Table2 } from 'lucide-react';
 import { DmnDecision, DmnDecisionTable as DmnTable } from '../types/bpmn';
+
+const LazyDmnTestDialog = React.lazy(() =>
+  import('./DmnTestDialog').then((m) => ({ default: m.DmnTestDialog }))
+);
 
 interface DmnDecisionTableProps {
   decision: DmnDecision | null;
@@ -28,6 +32,7 @@ const cloneTable = (t: DmnTable): DmnTable => ({
 
 export const DmnDecisionTable: React.FC<DmnDecisionTableProps> = ({ decision, onChange, onChangeMeta }) => {
   const [table, setTable] = useState<DmnTable | null>(decision ? cloneTable(decision.table) : null);
+  const [isTestOpen, setIsTestOpen] = useState(false);
   const signature = useMemo(() => (decision ? JSON.stringify(decision.table) : ''), [decision]);
 
   useEffect(() => {
@@ -151,6 +156,14 @@ export const DmnDecisionTable: React.FC<DmnDecisionTableProps> = ({ decision, on
                   ))}
                 </select>
               </label>
+              <button
+                type="button"
+                onClick={() => setIsTestOpen(true)}
+                className="flex items-center gap-1 h-8 px-2.5 text-xs font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-md"
+                title="Evaluate this decision table with test input"
+              >
+                <FlaskConical className="w-3.5 h-3.5" /> Test
+              </button>
               <button
                 type="button"
                 onClick={addRule}
@@ -329,6 +342,10 @@ export const DmnDecisionTable: React.FC<DmnDecisionTableProps> = ({ decision, on
           </span>
         </div>
       </div>
+
+      <React.Suspense fallback={null}>
+        <LazyDmnTestDialog isOpen={isTestOpen} decision={decision} onClose={() => setIsTestOpen(false)} />
+      </React.Suspense>
     </div>
   );
 };

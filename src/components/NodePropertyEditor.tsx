@@ -18,6 +18,7 @@ import { EditableField, EventDefinitionKind } from '../data/flowableNodeCatalog'
 import { FlowChanges, NodeChanges } from '../utils/bpmnEditor';
 import type { ProjectProcessTarget } from '../utils/projectFiles';
 import type { ProjectDecisionTarget } from '../types/bpmn';
+import { FormDesignerDialog } from './FormDesignerDialog';
 import { ACTIVITY_COMMON, AttrSpec, TYPE_SPECS } from '../data/attributeSpecs';
 
 // ---------------------------------------------------------------- spec
@@ -225,6 +226,11 @@ export const NodePropertyEditor: React.FC<NodePropertyEditorProps> = ({
 
   // ---- form properties
   const [formProps, setFormProps] = useDraft<FlowableFormProperty>(key, f.formProperties);
+  const [isFormDesignerOpen, setIsFormDesignerOpen] = useState(false);
+  const commitFormProps = (next: FlowableFormProperty[]) => {
+    setFormProps(next);
+    onChange({ formProperties: next });
+  };
 
   const evDef = node.eventDefinitionType
     ? { type: node.eventDefinitionType as EventDefinitionKind, props: node.eventDefinitionProps ?? {} }
@@ -552,12 +558,22 @@ export const NodePropertyEditor: React.FC<NodePropertyEditorProps> = ({
         <Section
           title={`Form properties (${formProps.length})`}
           action={
-            <AddBtn
-              onClick={() => {
-                const next = [...formProps, { id: '', name: '', type: 'string', required: false, readable: true, writable: true }];
-                setFormProps(next);
-              }}
-            />
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsFormDesignerOpen(true)}
+                className="text-[11px] font-medium text-violet-600 hover:text-violet-800"
+              >
+                Designer
+              </button>
+              <AddBtn
+                onClick={() => {
+                  const next = [...formProps, { id: '', name: '', type: 'string', required: false, readable: true, writable: true }];
+                  setFormProps(next);
+                  onChange({ formProperties: next });
+                }}
+              />
+            </div>
           }
         >
           <div className="space-y-2">
@@ -684,6 +700,13 @@ export const NodePropertyEditor: React.FC<NodePropertyEditorProps> = ({
           </div>
         </Section>
       )}
+
+      <FormDesignerDialog
+        isOpen={isFormDesignerOpen}
+        fields={formProps}
+        onChange={commitFormProps}
+        onClose={() => setIsFormDesignerOpen(false)}
+      />
     </div>
   );
 };

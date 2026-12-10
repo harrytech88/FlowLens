@@ -60,6 +60,7 @@ export interface HistoricInstance {
   id: string;
   processDefinitionId: string;
   processDefinitionKey?: string;
+  businessKey?: string;
   startTime: string;
   endTime?: string | null;
   deleteReason?: string | null;
@@ -78,6 +79,23 @@ export interface HistoricActivity {
   assignee?: string | null;
   taskId?: string | null;
   calledProcessInstanceId?: string | null;
+}
+
+export interface RuntimeInstance {
+  id: string;
+  processDefinitionId: string;
+  processDefinitionKey?: string;
+  businessKey?: string;
+  startTime: string;
+  suspended?: boolean;
+}
+
+export interface InstanceQuery {
+  processDefinitionKey?: string;
+  businessKey?: string;
+  /** true = finished only, false = running only, undefined = both (historic query only) */
+  finished?: boolean;
+  size?: number;
 }
 
 export interface FlowableTask {
@@ -213,6 +231,30 @@ export function createFlowableClient(cfg: FlowableConfig) {
     },
 
     // ---------- Monitoring ----------
+    async listRuntimeInstances(query: InstanceQuery = {}): Promise<RuntimeInstance[]> {
+      const params = new URLSearchParams({ size: String(query.size ?? 50) });
+      if (query.processDefinitionKey) params.set('processDefinitionKey', query.processDefinitionKey);
+      if (query.businessKey) params.set('businessKey', query.businessKey);
+      const rows = await quiet(list<RuntimeInstance>(`/runtime/process-instances?${params}`));
+      return rows.sort((a, b) => String(b.startTime).localeCompare(String(a.startTime)));
+    },
+    async listHistoricInstances(query: InstanceQuery = {}): Promise<HistoricInstance[]> {
+      const params = new URLSearchParams({ size: String(query.size ?? 50) });
+      if (query.processDefinitionKey) params.set('processDefinitionKey', query.processDefinitionKey);
+      if (query.businessKey) params.set('businessKey', query.businessKey);
+      if (query.finished !== undefined) params.set('finished', String(query.finished));
+      const rows = await quiet(list<HistoricInstance>(`/history/historic-process-instances?${params}`));
+      return rows.sort((a, b) => String(b.startTime).localeCompare(String(a.startTime)));
+    },
+    async suspendProcessInstance(id: string, suspend: boolean) {
+      await json('PUT', `/runtime/process-instances/${id}`, { action: suspend ? 'suspend' : 'activate' });
+    },
+    async deleteProcessInstance(id: string, reason = 'Deleted from FlowLens') {
+      await raw('DELETE', `/runtime/process-instances/${id}?deleteReason=${encodeURIComponent(reason)}`);
+    },
+    async deleteHistoricProcessInstance(id: string) {
+      await raw('DELETE', `/history/historic-process-instances/${id}`);
+    },
     getHistoricInstance: (pid: string) => json<HistoricInstance>('GET', `/history/historic-process-instances/${pid}`),
     listChildInstances: (pid: string) =>
       quiet(list<{ id: string; processDefinitionId: string }>(`/runtime/process-instances?superProcessInstanceId=${pid}`)),

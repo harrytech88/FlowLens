@@ -4,7 +4,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, CloudUpload, Loader2, Play, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, CloudUpload, List, Loader2, Play, Send, Trash2 } from 'lucide-react';
 import { JobKind } from '../api/flowable';
 import { RunSnapshot } from '../hooks/useFlowableRun';
 
@@ -18,6 +18,7 @@ interface RunDockProps {
   onRun: (vars: Record<string, unknown>) => void;
   onDeployAndRun: (vars: Record<string, unknown>) => void;
   onAttach: (pid: string) => void;
+  onOpenExplorer?: () => void;
   onClear: () => void;
   onCompleteTask: (taskId: string, vars: Record<string, unknown>) => void;
   onSendMessage: (name: string) => void;
@@ -52,6 +53,7 @@ export const RunDock: React.FC<RunDockProps> = ({
   onRun,
   onDeployAndRun,
   onAttach,
+  onOpenExplorer,
   onClear,
   onCompleteTask,
   onSendMessage,
@@ -163,6 +165,16 @@ export const RunDock: React.FC<RunDockProps> = ({
             </button>
           </>
         )}
+        {onOpenExplorer && (
+          <button
+            type="button"
+            onClick={onOpenExplorer}
+            className="flex items-center gap-1 px-2.5 py-1.5 font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md"
+            title="Browse running and historic Flowable instances"
+          >
+            <List className="w-3.5 h-3.5" /> Instances
+          </button>
+        )}
         <input
           value={attachId}
           onChange={(e) => setAttachId(e.target.value)}
@@ -225,6 +237,18 @@ export const RunDock: React.FC<RunDockProps> = ({
                         <td className="px-3 py-1">
                           {a.activityName || nodeName(a.activityId) || a.activityId}
                           {!own && <span className="ml-1 text-[10px] text-teal-700">(child instance)</span>}
+                          {a.calledProcessInstanceId && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAttach(a.calledProcessInstanceId!);
+                              }}
+                              className="ml-2 px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 hover:bg-teal-100 text-[10px] font-medium"
+                            >
+                              Open child
+                            </button>
+                          )}
                         </td>
                         <td className="px-3 py-1 font-mono text-slate-500">{a.activityType}</td>
                         <td className="px-3 py-1 font-mono">{fmtTime(a.startTime)}</td>

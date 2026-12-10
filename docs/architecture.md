@@ -57,6 +57,9 @@ project and lets agents edit it; changes are pushed back to the browser over SSE
 | Project bundle | `src/utils/projectBundle.ts` | ZIP import/export of BPMN + DMN files |
 | Deploy review | `src/utils/deployPreflight.ts`, `DeployDialog.tsx` | Validation, duplicate/missing-ref checks, per-file diff |
 | Deployment history | `src/utils/deployHistory.ts`, `DeployHistoryDialog.tsx` | Local snapshots, restore and redeploy |
+| Instance explorer | `src/components/RunExplorerDialog.tsx` | Running/historic instances, attach, suspend, delete |
+| DMN test runner | `src/utils/dmnEvaluate.ts`, `DmnTestDialog.tsx` | Local FEEL evaluation, hit policies, outputs |
+| Form designer | `src/components/FormDesignerDialog.tsx` | Form property editing and preview/validation |
 | Sync | `src/sync/useProjectSync.ts` | Browser ↔ MCP project and selection sync |
 | MCP | `mcp/server.ts`, `mcp/store.ts`, `mcp/tools.ts`, `mcp/stdio.ts` | MCP tools, HTTP/stdio transports, persistence |
 | MCP browser shim | `mcp/dom.ts` | DOMParser/XMLSerializer via jsdom in Node |

@@ -117,6 +117,19 @@ The DMN view supports:
 Changing the decision key can break BPMN links; the inspector and
 `analyze_project` flag `DMN_TARGET_MISSING`.
 
+### Test runner
+
+The DMN table header has a **Test** action. It evaluates the table locally with a FEEL
+engine (`feelin`) using JSON input variables. The result shows:
+
+- matched rule numbers
+- output variables / result value
+- hit-policy warnings (for example, multiple matches under `UNIQUE`)
+- missing input variables and FEEL warnings
+
+This is a modeling preview, not the Flowable runtime; Flowable remains the source of
+truth for execution.
+
 ### Default DMN task fields
 
 | Field | Meaning |
@@ -127,6 +140,19 @@ Changing the decision key can break BPMN links; the inspector and
 
 Decision outputs are written back as process variables. Input expressions
 reference process variables available at execution time.
+
+## Form designer and preview
+
+For user tasks and start events, the inspector's **Form properties** section includes a
+**Designer** action. It edits the same Flowable form properties as the inline editor:
+
+- field id, label, type (`string`, `long`, `double`, `boolean`, `date`, `enum`)
+- variable and default expression
+- required / readable / writable
+- reordering and deletion
+
+The **Preview** tab renders the writable fields, validates required values and shows the
+resulting JSON payload. It is a local preview; it does not complete a Flowable task.
 
 ## Deployment semantics
 

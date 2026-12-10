@@ -18,7 +18,9 @@ MCP.
 - **Connection routing**: drag line segments or bend points, add/remove bends, auto-route.
 - **Cross-file subflows**: Call Activity references a process key in another BPMN file.
 - **Project dependency graph**: BPMN processes, DMN decisions, Call Activity/DMN links, missing keys and cycles.
-- **DMN decision tables**: hit policy, input/output columns, rules, decision key linking.
+- **DMN decision tables**: hit policy, input/output columns, rules, decision key linking, local FEEL test runner.
+- **Form designer**: edit Flowable form properties and preview/validate the generated form.
+- **Flowable instance explorer**: search running/historic instances, attach, suspend/activate, delete, and drill into child instances.
 - **Review before apply/deploy**: XML diff for AI edits and a per-file deployment review with duplicate-key/missing-reference preflight.
 - **Deploy all resources together**: BPMN + DMN in one Flowable deployment.
 - **Bundle import/export**: download/import the whole project as a `.zip`.

@@ -72,6 +72,7 @@ import { DiffDialog } from './components/DiffDialog';
 import { DeployDialog } from './components/DeployDialog';
 import { DeployHistoryDialog } from './components/DeployHistoryDialog';
 import { ProjectGraphDialog } from './components/ProjectGraphDialog';
+import { RunExplorerDialog } from './components/RunExplorerDialog';
 import { useProjectHistory } from './hooks/useProjectHistory';
 import { XmlSourceDrawer } from './components/XmlSourceDrawer';
 import { SAMPLE_WORKFLOWS } from './data/sampleWorkflows';
@@ -190,6 +191,7 @@ export default function App() {
   const [isDeployHistoryOpen, setIsDeployHistoryOpen] = useState(false);
   const [pendingDeploy, setPendingDeploy] = useState<PendingDeploy | null>(null);
   const [isGraphOpen, setIsGraphOpen] = useState(false);
+  const [isRunExplorerOpen, setIsRunExplorerOpen] = useState(false);
   const [pendingAiReview, setPendingAiReview] = useState<PendingAiReview | null>(null);
   const [definitionsReload, setDefinitionsReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
@@ -962,6 +964,14 @@ export default function App() {
         run: () => setIsGraphOpen(true),
       },
       {
+        id: 'action:instances',
+        kind: 'action',
+        label: 'Flowable instances',
+        detail: 'Running and historic instances; attach, suspend or delete',
+        keywords: 'flowable instance explorer running historic attach suspend',
+        run: () => setIsRunExplorerOpen(true),
+      },
+      {
         id: 'action:deploy-history',
         kind: 'action',
         label: 'Deployment history',
@@ -1315,6 +1325,7 @@ export default function App() {
                     { label: 'Export project bundle (.zip)', icon: Package, run: handleExportBundle },
                     { label: savedNotice ? 'Saved' : 'Save XML (download)', icon: savedNotice ? Check : Download, run: handleSaveXml },
                     { label: 'Dependency graph', icon: Network, run: () => setIsGraphOpen(true) },
+                    { label: 'Flowable instances…', icon: Server, run: () => setIsRunExplorerOpen(true) },
                     { label: 'Deployment history…', icon: History, run: () => setIsDeployHistoryOpen(true) },
                     { label: 'Connect AI agent (MCP)…', icon: Plug, run: () => setIsMcpDialogOpen(true) },
                   ].map(({ label, icon: Icon, run }) => (
@@ -1491,6 +1502,7 @@ export default function App() {
             onRun={handleRun}
             onDeployAndRun={handleDeployAndRun}
             onAttach={(pid) => void run.attach(pid)}
+            onOpenExplorer={() => setIsRunExplorerOpen(true)}
             onClear={run.clear}
             onCompleteTask={(id, vars) => void run.completeTask(id, vars)}
             onSendMessage={(name) => void run.sendMessage(name)}
@@ -1572,6 +1584,17 @@ export default function App() {
           graph={projectGraph}
           onClose={() => setIsGraphOpen(false)}
           onOpenNode={handleOpenGraphNode}
+        />
+
+        <RunExplorerDialog
+          isOpen={isRunExplorerOpen}
+          client={client}
+          defaultProcessKey={isDmnFile ? '' : diagram.process.id}
+          onAttach={(id) => {
+            void run.attach(id);
+            showNotice(`Attached to instance ${id}`);
+          }}
+          onClose={() => setIsRunExplorerOpen(false)}
         />
 
         {isAddNodeOpen && !isDmnFile && (
