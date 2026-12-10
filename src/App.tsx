@@ -13,11 +13,15 @@ import {
   Eye,
   FilePlus2,
   FileUp,
+  History,
+  Network,
+  Package,
   PencilLine,
   PlusSquare,
   Redo2,
   Search,
   Undo2,
+  Upload,
   ChevronDown,
   PanelRight,
   Plug,
@@ -64,10 +68,27 @@ import { PropertySidebar } from './components/PropertySidebar';
 import { ProjectFilesBar } from './components/ProjectFilesBar';
 import { DmnDecisionTable } from './components/DmnDecisionTable';
 import { CommandPalette, PaletteItem } from './components/CommandPalette';
+import { DiffDialog } from './components/DiffDialog';
+import { DeployDialog } from './components/DeployDialog';
+import { DeployHistoryDialog } from './components/DeployHistoryDialog';
+import { ProjectGraphDialog } from './components/ProjectGraphDialog';
 import { useProjectHistory } from './hooks/useProjectHistory';
 import { XmlSourceDrawer } from './components/XmlSourceDrawer';
 import { SAMPLE_WORKFLOWS } from './data/sampleWorkflows';
 import { BpmnBounds, BpmnWaypoint, DmnDecisionTable as DmnTableModel, DmnDocument, ParsedBpmnDiagram, ProjectFile } from './types/bpmn';
+import type { AssistantApplyResult } from './components/AssistantPanel';
+
+interface PendingAiReview {
+  prevXml: string;
+  nextXml: string;
+  warnings: string[];
+  newIds: string[];
+  resolve: (result: AssistantApplyResult) => void;
+}
+
+interface PendingDeploy {
+  vars: Record<string, unknown>;
+}
 import {
   NodeEditPayload,
   listProcesses,
@@ -85,6 +106,13 @@ import {
 } from './utils/projectFiles';
 import { createBlankDmnXml, updateDmnDecisionMeta, updateDmnDecisionTable } from './utils/dmnEditor';
 import { parseDmnXml } from './utils/dmnParser';
+import { buildProjectGraph, ProjectGraphNode } from './utils/projectGraph';
+import { exportProjectBundle, importProjectBundle } from './utils/projectBundle';
+import {
+  DeploySnapshot,
+  loadDeployHistory,
+  recordDeploySnapshot,
+} from './utils/deployHistory';
 
 export default function App() {
   // A project is a set of BPMN files; each file may contain one or more process definitions.
@@ -151,12 +179,18 @@ export default function App() {
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const bundleInputRef = useRef<HTMLInputElement>(null);
 
   // ---- Flowable server integration ----
   const [flowableConfig, setFlowableConfig] = useState<FlowableConfig>(loadFlowableConfig);
   const client = useMemo(() => createFlowableClient(flowableConfig), [flowableConfig]);
   const [isFlowableOpen, setIsFlowableOpen] = useState<boolean>(false);
   const [deployedFiles, setDeployedFiles] = useState<Record<string, string> | null>(null);
+  const [deployHistory, setDeployHistory] = useState<DeploySnapshot[]>(() => loadDeployHistory());
+  const [isDeployHistoryOpen, setIsDeployHistoryOpen] = useState(false);
+  const [pendingDeploy, setPendingDeploy] = useState<PendingDeploy | null>(null);
+  const [isGraphOpen, setIsGraphOpen] = useState(false);
+  const [pendingAiReview, setPendingAiReview] = useState<PendingAiReview | null>(null);
   const [definitionsReload, setDefinitionsReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [isAddNodeOpen, setIsAddNodeOpen] = useState(false);
@@ -230,6 +264,7 @@ export default function App() {
     setFiles,
     setActiveFileName
   );
+  const projectGraph = useMemo(() => buildProjectGraph(files), [files]);
 
   /** Add a new BPMN file or replace the XML of an existing one. */
   const upsertFile = useCallback(
@@ -451,6 +486,15 @@ export default function App() {
     [files]
   );
 
+  const handleOpenGraphNode = useCallback(
+    (node: ProjectGraphNode) => {
+      if (node.kind === 'process' && node.processId) handleOpenProcess(node.file, node.processId);
+      else if (node.kind === 'decision' && node.decisionId) handleOpenDecision(node.file, node.decisionId);
+      setIsGraphOpen(false);
+    },
+    [handleOpenProcess, handleOpenDecision]
+  );
+
   const handleUpdateNode = useCallback((nodeId: string, updates: NodeEditPayload) => {
     setXmlText((prevXml) => updateBpmnNodeInXml(prevXml, nodeId, updates));
   }, [setXmlText]);
@@ -554,21 +598,27 @@ export default function App() {
     [handleApplyCustomXml, run]
   );
 
-  const deployCurrent = useCallback(async () => {
-    if (!files.length) throw new Error('The project has no BPMN/DMN files');
-    for (const f of files) {
-      try {
-        if ((f.kind ?? fileKind(f.name)) === 'dmn') parseDmnXml(f.xml);
-        else parseBpmnXml(f.xml);
-      } catch (e) {
-        throw new Error(`${f.name}: ${(e as Error).message}`);
+  const deployFiles = useCallback(
+    async (targetFiles: ProjectFile[], note: string) => {
+      if (!targetFiles.length) throw new Error('The project has no BPMN/DMN files');
+      for (const f of targetFiles) {
+        try {
+          if ((f.kind ?? fileKind(f.name)) === 'dmn') parseDmnXml(f.xml);
+          else parseBpmnXml(f.xml);
+        } catch (e) {
+          throw new Error(`${f.name}: ${(e as Error).message}`);
+        }
       }
-    }
-    const d = await client.deploy(files.map((f) => ({ name: f.name, content: f.xml })));
-    setDeployedFiles(Object.fromEntries(files.map((f) => [f.name, f.xml])));
-    setDefinitionsReload((n) => n + 1);
-    showNotice(`Registered ${files.length} BPMN file(s) in one deployment (${d.id})`);
-  }, [client, files, showNotice]);
+      const d = await client.deploy(targetFiles.map((f) => ({ name: f.name, content: f.xml })));
+      setDeployedFiles(Object.fromEntries(targetFiles.map((f) => [f.name, f.xml])));
+      setDeployHistory((prev) => recordDeploySnapshot(targetFiles, prev, note));
+      setDefinitionsReload((n) => n + 1);
+      showNotice(`Registered ${targetFiles.length} file(s) in one deployment (${d.id})`);
+    },
+    [client, showNotice]
+  );
+
+  const deployCurrent = useCallback(() => deployFiles(files, 'Deploy project'), [deployFiles, files]);
 
   const dirtyFileNames = useMemo(
     () => new Set(files.filter((f) => !deployedFiles || deployedFiles[f.name] !== f.xml).map((f) => f.name)),
@@ -587,18 +637,89 @@ export default function App() {
     [run, diagram.process.id]
   );
 
-  const handleDeployAndRun = useCallback(
-    async (vars: Record<string, unknown>) => {
+  const handleDeployAndRun = useCallback((vars: Record<string, unknown>) => {
+    setPendingDeploy({ vars });
+  }, []);
+
+  const confirmDeployAndRun = useCallback(async () => {
+    if (!pendingDeploy) return;
+    try {
+      await deployCurrent();
+      await run.start(diagram.process.id, pendingDeploy.vars);
+      setPendingDeploy(null);
+    } catch (e) {
+      showNotice('Deploy failed: ' + (e as Error).message);
+    }
+  }, [pendingDeploy, deployCurrent, run, diagram.process.id, showNotice]);
+
+  const handleRestoreSnapshot = useCallback(
+    (snapshot: DeploySnapshot) => {
+      if (!snapshot.files.length) return;
+      setFiles(snapshot.files);
+      setActiveFileName(snapshot.files[0].name);
+      setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+      setIsDeployHistoryOpen(false);
+      showNotice(`Restored deployment snapshot from ${new Date(snapshot.timestamp).toLocaleString()}`);
+    },
+    [showNotice]
+  );
+
+  const handleRedeploySnapshot = useCallback(
+    async (snapshot: DeploySnapshot) => {
       try {
-        await deployCurrent();
+        await deployFiles(snapshot.files, `Redeploy ${new Date(snapshot.timestamp).toLocaleString()}`);
+        setFiles(snapshot.files);
+        setActiveFileName(snapshot.files[0].name);
+        setRequestedProcessId(null);
+        setRequestedDecisionId(null);
+        setIsDeployHistoryOpen(false);
+        showNotice('Snapshot redeployed as a new Flowable version');
       } catch (e) {
-        showNotice('Deploy failed: ' + (e as Error).message);
+        showNotice('Redeploy failed: ' + (e as Error).message);
+      }
+    },
+    [deployFiles, showNotice]
+  );
+
+  const handleExportBundle = useCallback(() => {
+    const data = exportProjectBundle(files, fileName);
+    const blob = new Blob([data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer], {
+      type: 'application/zip',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${diagram.process.id || 'flowlens'}-project.zip`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showNotice(`Exported ${files.length} file(s) as a project bundle`);
+  }, [files, fileName, diagram.process.id, showNotice]);
+
+  const handleBundleUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const buffer = event.target?.result;
+      if (!(buffer instanceof ArrayBuffer)) return;
+      const result = importProjectBundle(new Uint8Array(buffer));
+      if ('error' in result) {
+        showNotice(result.error);
         return;
       }
-      void run.start(diagram.process.id, vars);
-    },
-    [deployCurrent, run, diagram.process.id, showNotice]
-  );
+      if (!window.confirm(`Replace the current project with ${result.files.length} imported file(s)?`)) return;
+      setFiles(result.files);
+      setActiveFileName(result.activeFileName);
+      setRequestedProcessId(null);
+      setRequestedDecisionId(null);
+      setDeployedFiles(null);
+      showNotice(
+        `Imported ${result.files.length} file(s)${result.warnings.length ? ` — ${result.warnings.join('; ')}` : ''}`
+      );
+    };
+    reader.readAsArrayBuffer(file);
+  };
 
   const activityRank = useMemo(() => buildActivityRank(diagram), [diagram]);
   const activityRankOf = useCallback((id: string) => activityRank.get(id), [activityRank]);
@@ -707,15 +828,38 @@ export default function App() {
   });
 
   const handleApplyAssistantEdits = useCallback(
-    (edits: AssistantEdits): { prevXml: string; warnings: string[] } | { error: string } => {
+    (edits: AssistantEdits): Promise<AssistantApplyResult> => {
       const r = applyEditsToXml(xmlText, edits, assistantSelection.nodeIds[0] ?? null, activeProcessId);
-      if (r.xml === xmlText) return { error: r.warnings[0] ?? 'The change had no effect on the diagram.' };
-      setXmlText(r.xml);
-      if (r.newIds.length) handleSelectIds(r.newIds);
-      return { prevXml: xmlText, warnings: r.warnings };
+      if (r.xml === xmlText) {
+        return Promise.resolve({ error: r.warnings[0] ?? 'The change had no effect on the diagram.' });
+      }
+      return new Promise<AssistantApplyResult>((resolve) => {
+        setPendingAiReview({
+          prevXml: xmlText,
+          nextXml: r.xml,
+          warnings: r.warnings,
+          newIds: r.newIds,
+          resolve,
+        });
+      });
     },
-    [xmlText, assistantSelection, handleSelectIds, setXmlText, activeProcessId]
+    [xmlText, assistantSelection, activeProcessId]
   );
+
+  const confirmAiReview = useCallback(() => {
+    if (!pendingAiReview) return;
+    const review = pendingAiReview;
+    setXmlText(review.nextXml);
+    if (review.newIds.length) handleSelectIds(review.newIds);
+    review.resolve({ prevXml: review.prevXml, warnings: review.warnings });
+    setPendingAiReview(null);
+  }, [pendingAiReview, setXmlText, handleSelectIds]);
+
+  const cancelAiReview = useCallback(() => {
+    if (!pendingAiReview) return;
+    pendingAiReview.resolve({ cancelled: true });
+    setPendingAiReview(null);
+  }, [pendingAiReview]);
 
   const handleFocusNode = useCallback((nodeId: string) => {
     setFocusRequestNodeId(nodeId);
@@ -808,6 +952,38 @@ export default function App() {
         detail: 'Show MCP setup snippets',
         keywords: 'mcp agent claude codex cursor',
         run: () => setIsMcpDialogOpen(true),
+      },
+      {
+        id: 'action:graph',
+        kind: 'action',
+        label: 'Open dependency graph',
+        detail: 'Call Activities and DMN references across files',
+        keywords: 'graph dependency call activity dmn references',
+        run: () => setIsGraphOpen(true),
+      },
+      {
+        id: 'action:deploy-history',
+        kind: 'action',
+        label: 'Deployment history',
+        detail: 'Restore or redeploy an earlier snapshot',
+        keywords: 'deploy history rollback snapshot',
+        run: () => setIsDeployHistoryOpen(true),
+      },
+      {
+        id: 'action:export-bundle',
+        kind: 'action',
+        label: 'Export project bundle (.zip)',
+        detail: 'Download all BPMN and DMN files',
+        keywords: 'export zip bundle download project',
+        run: handleExportBundle,
+      },
+      {
+        id: 'action:import-bundle',
+        kind: 'action',
+        label: 'Import project bundle (.zip)…',
+        detail: 'Replace the project from a bundle',
+        keywords: 'import zip bundle upload project',
+        run: () => bundleInputRef.current?.click(),
       }
     );
 
@@ -920,6 +1096,7 @@ export default function App() {
     handleOpenProcess,
     handleOpenDecision,
     handleOpenNodeTarget,
+    handleExportBundle,
   ]);
 
   return (
@@ -1105,6 +1282,19 @@ export default function App() {
               }
             }}
           />
+          <input
+            ref={bundleInputRef}
+            type="file"
+            accept=".zip"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                handleBundleUpload(file);
+                e.target.value = '';
+              }
+            }}
+          />
           <div className="relative">
             <button
               type="button"
@@ -1117,11 +1307,15 @@ export default function App() {
             {isFileMenuOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setIsFileMenuOpen(false)} />
-                <div className="absolute right-0 top-full mt-1.5 z-50 w-52 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-xs">
+                <div className="absolute right-0 top-full mt-1.5 z-50 w-64 bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-xs">
                   {[
                     { label: 'New blank process', icon: FilePlus2, run: handleNewProcess },
                     { label: 'Open BPMN / DMN file…', icon: FileUp, run: () => fileInputRef.current?.click() },
+                    { label: 'Import project bundle (.zip)…', icon: Upload, run: () => bundleInputRef.current?.click() },
+                    { label: 'Export project bundle (.zip)', icon: Package, run: handleExportBundle },
                     { label: savedNotice ? 'Saved' : 'Save XML (download)', icon: savedNotice ? Check : Download, run: handleSaveXml },
+                    { label: 'Dependency graph', icon: Network, run: () => setIsGraphOpen(true) },
+                    { label: 'Deployment history…', icon: History, run: () => setIsDeployHistoryOpen(true) },
                     { label: 'Connect AI agent (MCP)…', icon: Plug, run: () => setIsMcpDialogOpen(true) },
                   ].map(({ label, icon: Icon, run }) => (
                     <button
@@ -1340,6 +1534,44 @@ export default function App() {
           isOpen={isPaletteOpen}
           items={paletteItems}
           onClose={() => setIsPaletteOpen(false)}
+        />
+
+        <DiffDialog
+          isOpen={Boolean(pendingAiReview)}
+          title="Review AI changes"
+          description="The assistant has not modified the project yet. Confirm the XML diff to apply the change."
+          oldText={pendingAiReview?.prevXml ?? ''}
+          newText={pendingAiReview?.nextXml ?? ''}
+          oldLabel="Before"
+          newLabel="After"
+          warnings={pendingAiReview?.warnings}
+          confirmLabel="Apply changes"
+          onConfirm={confirmAiReview}
+          onCancel={cancelAiReview}
+        />
+
+        <DeployDialog
+          isOpen={Boolean(pendingDeploy)}
+          files={files}
+          deployedFiles={deployedFiles}
+          confirmLabel="Deploy & Run"
+          onCancel={() => setPendingDeploy(null)}
+          onConfirm={confirmDeployAndRun}
+        />
+
+        <DeployHistoryDialog
+          isOpen={isDeployHistoryOpen}
+          history={deployHistory}
+          onClose={() => setIsDeployHistoryOpen(false)}
+          onRestore={handleRestoreSnapshot}
+          onRedeploy={handleRedeploySnapshot}
+        />
+
+        <ProjectGraphDialog
+          isOpen={isGraphOpen}
+          graph={projectGraph}
+          onClose={() => setIsGraphOpen(false)}
+          onOpenNode={handleOpenGraphNode}
         />
 
         {isAddNodeOpen && !isDmnFile && (

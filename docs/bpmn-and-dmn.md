@@ -140,6 +140,21 @@ BPMN and DMN file in one deployment so:
 A `.dmn` file cannot be started directly as a process; it is invoked by a BPMN
 DMN task (or a CMMN decision task).
 
+## Review, dependency graph and bundles
+
+- **AI edit review**: proposed assistant changes are rendered as a line diff and
+  applied only after confirmation.
+- **Deploy review**: before deployment, every file is validated, duplicate process/
+  decision keys and missing cross-file targets are reported, and the deployed-vs-
+  editor XML diff is shown per file. Errors block the deploy.
+- **Dependency graph**: all processes and decisions are grouped by file; Call
+  Activity and DMN-task links are drawn as edges. Missing targets, cycles and
+  duplicate keys are highlighted. Click a node to open its file/process/decision.
+- **Project bundle**: export the full project as a `.zip` and import it back.
+- **Deployment history**: successful deployments are stored locally. A snapshot
+  can be restored to the editor or redeployed, which creates a new Flowable version
+  from the old XML (Flowable does not provide an in-place version rollback).
+
 ## Connection routing
 
 In BPMN edit mode, sequence-flow routes can be rearranged without changing the

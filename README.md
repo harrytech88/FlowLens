@@ -17,8 +17,12 @@ MCP.
   scripts, listeners, fields, forms, event definitions, multi-instance and call-activity mappings.
 - **Connection routing**: drag line segments or bend points, add/remove bends, auto-route.
 - **Cross-file subflows**: Call Activity references a process key in another BPMN file.
+- **Project dependency graph**: BPMN processes, DMN decisions, Call Activity/DMN links, missing keys and cycles.
 - **DMN decision tables**: hit policy, input/output columns, rules, decision key linking.
+- **Review before apply/deploy**: XML diff for AI edits and a per-file deployment review with duplicate-key/missing-reference preflight.
 - **Deploy all resources together**: BPMN + DMN in one Flowable deployment.
+- **Bundle import/export**: download/import the whole project as a `.zip`.
+- **Deployment history**: local snapshots of successful deployments; restore or redeploy as a new Flowable version.
 - **Runtime inspection**: trace, tasks, variables, jobs, messages, child process instances.
 - **AI assistant**: explain, review, diagnose and modify flows in English/Vietnamese.
 - **MCP**: 34 tools for Claude Code, Codex, Cursor, Claude Desktop and other agents.
@@ -84,6 +88,19 @@ inspector. `Deploy & Run` validates and deploys every BPMN/DMN file in one
 deployment.
 
 See [BPMN & DMN guide](docs/bpmn-and-dmn.md) for details and examples.
+
+## Review, graph, bundles and rollback
+
+- **AI changes** are shown as an XML diff before anything is applied.
+- **Deploy & Run** opens a review dialog: per-file deployed-vs-editor diff, validation,
+  duplicate process/decision keys, missing cross-file references and cycles. Errors
+  block deployment.
+- **Dependency graph** (File menu, command palette) shows all processes/decisions,
+  cross-file Call Activity/DMN links and missing targets. Click a node to open it.
+- **Project bundle** (File menu) exports all BPMN/DMN files to a `.zip` and imports
+  a bundle back into the workspace.
+- **Deployment history** stores local snapshots after successful deployments. You can
+  restore a snapshot to the editor or redeploy it as a new Flowable version.
 
 ## Connection routing
 

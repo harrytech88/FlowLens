@@ -53,6 +53,23 @@ This is required for cross-file references:
 
 Use **Deploy & Run** in the RunDock, or the MCP `flowable_deploy` tool.
 
+**Deploy & Run** opens a review dialog first:
+
+- validates each BPMN/DMN file
+- rejects duplicate process/decision keys
+- warns about missing cross-file Call Activity/DMN targets
+- warns about Call Activity cycles
+- shows the deployed-vs-editor diff per file
+
+Errors block deployment; warnings can be reviewed before proceeding.
+
+Every successful deployment is stored in local **Deployment history**. You can
+restore a snapshot to the editor or redeploy it. Redeploying creates a **new
+Flowable version** from the old XML; it is not an in-place version rollback.
+
+Use **File → Export project bundle (.zip)** for a portable copy of all BPMN/DMN
+files, and **Import project bundle** to restore/import it.
+
 Deployment creates a new version of each process/decision key. Delete
 deployments from the Flowable panel when appropriate; cascading deletion also
 removes running/historic instances of that deployment.

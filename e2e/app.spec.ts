@@ -25,6 +25,39 @@ test('loads the app and creates a DMN decision table from the command palette', 
   await expect(page.locator('table thead')).toContainText('Outputs');
 });
 
+test('opens the dependency graph, reviews a deployment and exports a bundle', async ({ page }) => {
+  await page.goto('/');
+
+  await page.keyboard.press('Control+k');
+  const search = page.getByPlaceholder(/Search files, processes/);
+  await search.fill('Open dependency graph');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Project dependency graph')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  const bpmnTab = page.locator('button:has-text("loan-underwriting.bpmn20.xml")').first();
+  if (await bpmnTab.count()) await bpmnTab.click();
+  await page.waitForTimeout(400);
+
+  await page.getByRole('button', { name: /Deploy & Run/ }).click();
+  await expect(page.getByText('Review deployment')).toBeVisible();
+  await expect(page.getByText('Preflight passed')).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder(/Search files, processes/).fill('Export project bundle');
+  const downloadPromise = page.waitForEvent('download');
+  await page.keyboard.press('Enter');
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toContain('.zip');
+
+  await page.keyboard.press('Control+k');
+  await page.getByPlaceholder(/Search files, processes/).fill('Deployment history');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('No deployments recorded yet')).toBeVisible();
+  await page.getByRole('button', { name: 'Close' }).click();
+});
+
 test('undo and redo a DMN rule edit', async ({ page }) => {
   await page.goto('/');
   await createDmnFromPalette(page);

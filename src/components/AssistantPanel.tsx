@@ -21,6 +21,11 @@ interface Message {
   undoXml?: string;
 }
 
+export type AssistantApplyResult =
+  | { prevXml: string; warnings: string[] }
+  | { error: string }
+  | { cancelled: true };
+
 interface Props {
   isOpen: boolean;
   diagram: ParsedBpmnDiagram;
@@ -29,8 +34,8 @@ interface Props {
   onClose: () => void;
   /** Select (and focus) elements on the canvas */
   onSelectIds: (ids: string[]) => void;
-  /** Apply edits to the XML; returns the previous XML for undo, or an error text */
-  onApplyEdits: (edits: AssistantEdits) => { prevXml: string; warnings: string[] } | { error: string };
+  /** Review and apply edits to the XML; resolves after the diff dialog is confirmed or cancelled */
+  onApplyEdits: (edits: AssistantEdits) => Promise<AssistantApplyResult>;
   onRestoreXml: (xml: string) => void;
 }
 
@@ -165,14 +170,21 @@ export const AssistantPanel: React.FC<Props> = ({
     }
   };
 
-  const apply = (m: Message) => {
+  const [applyingId, setApplyingId] = useState<number | null>(null);
+  const apply = async (m: Message) => {
     if (!m.reply?.edits) return;
-    const r = onApplyEdits(m.reply.edits);
-    if ('error' in r) {
-      setMessages((ms) => [...ms, { id: nextId.current++, role: 'assistant', text: r.error, error: true }]);
-      return;
+    setApplyingId(m.id);
+    try {
+      const r = await onApplyEdits(m.reply.edits);
+      if ('cancelled' in r) return;
+      if ('error' in r) {
+        setMessages((ms) => [...ms, { id: nextId.current++, role: 'assistant', text: r.error, error: true }]);
+        return;
+      }
+      setMessages((ms) => ms.map((x) => (x.id === m.id ? { ...x, editState: 'applied', undoXml: r.prevXml } : x)));
+    } finally {
+      setApplyingId(null);
     }
-    setMessages((ms) => ms.map((x) => (x.id === m.id ? { ...x, editState: 'applied', undoXml: r.prevXml } : x)));
   };
 
   const editLines = (e: AssistantEdits): string[] => [
@@ -304,7 +316,13 @@ export const AssistantPanel: React.FC<Props> = ({
                   <div className="mt-2 flex gap-1.5">
                     {m.editState === 'pending' && (
                       <>
-                        <button type="button" onClick={() => apply(m)} className="px-2.5 py-1 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-500">
+                        <button
+                          type="button"
+                          onClick={() => void apply(m)}
+                          disabled={applyingId === m.id}
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-500 disabled:opacity-60 flex items-center gap-1"
+                        >
+                          {applyingId === m.id && <Loader2 className="w-3 h-3 animate-spin" />}
                           {t.apply}
                         </button>
                         <button

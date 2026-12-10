@@ -52,6 +52,11 @@ project and lets agents edit it; changes are pushed back to the browser over SSE
 | Files bar | `src/components/ProjectFilesBar.tsx` | Multi-file tabs, create/rename/delete, process/decision selectors |
 | Command palette | `src/components/CommandPalette.tsx` | Global search and quick actions (`Ctrl/⌘ K`) |
 | Undo/redo | `src/hooks/useProjectHistory.ts` | Project snapshots, typing coalescing, keyboard history |
+| Diff/review | `src/utils/xmlDiff.ts`, `DiffView.tsx`, `DiffDialog.tsx` | Line diff for AI edits and review dialogs |
+| Dependency graph | `src/utils/projectGraph.ts`, `ProjectGraphDialog.tsx` | Cross-file process/decision references, cycles, duplicates |
+| Project bundle | `src/utils/projectBundle.ts` | ZIP import/export of BPMN + DMN files |
+| Deploy review | `src/utils/deployPreflight.ts`, `DeployDialog.tsx` | Validation, duplicate/missing-ref checks, per-file diff |
+| Deployment history | `src/utils/deployHistory.ts`, `DeployHistoryDialog.tsx` | Local snapshots, restore and redeploy |
 | Sync | `src/sync/useProjectSync.ts` | Browser ↔ MCP project and selection sync |
 | MCP | `mcp/server.ts`, `mcp/store.ts`, `mcp/tools.ts`, `mcp/stdio.ts` | MCP tools, HTTP/stdio transports, persistence |
 | MCP browser shim | `mcp/dom.ts` | DOMParser/XMLSerializer via jsdom in Node |
@@ -115,6 +120,14 @@ annotations where possible.
 
 Invalid XML is never kept as the live project: parsing errors show an overlay and
 the last valid diagram/table remains visible while the XML drawer is edited.
+
+AI edits add one more step: `applyEditsToXml` computes the proposed XML, the UI
+opens a diff review, and only **Apply changes** writes to project state. Cancelling
+resolves the pending apply without touching the project.
+
+Deployments use a similar review step. `computeDeployPreflight` validates every
+file, checks duplicate keys and cross-file references, and the dialog shows the
+deployed-vs-editor diff per file before calling Flowable.
 
 ## BPMN canvas layers
 
